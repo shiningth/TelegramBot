@@ -18,6 +18,7 @@ from .chat_games import ChatGamesModule
 from .checkin import CheckinModule
 from .gif import GifModule
 from .ltx_watch import LtxWatchModule
+from .magnet_export import MagnetExportModule
 from .magnet_import import MagnetImportModule
 from .red_packet import RedPacketModule
 from .quote import QuoteModule
@@ -76,6 +77,20 @@ def create_default_registry(
 ) -> ModuleRegistry:
     registry = ModuleRegistry()
     claimed_ids_path = _claimed_ids_path(config, project_root)
+    registry.register(
+        MagnetExportModule(
+            ModuleCard(
+                id="magnet_export",
+                name="MOMO CSV 定时群发",
+                description="定时导出指定 MOMO 板块的新增记录，并将 CSV 发到指定 Telegram 群。",
+                category="automation",
+                enabled=config.modules.magnet_export,
+            ),
+            config.magnet_export,
+            config.magnet_import,
+            (project_root or Path.cwd()) / config.runtime.data_dir,
+        )
+    )
     registry.register(
         MagnetImportModule(
             ModuleCard(

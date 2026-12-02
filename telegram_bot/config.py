@@ -4,6 +4,7 @@ import json
 import os
 import re
 from dataclasses import asdict, dataclass, field
+from datetime import datetime
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from typing import Any
@@ -122,6 +123,7 @@ class ModuleSwitchConfig:
     quote: bool = False
     chat_games: bool = False
     magnet_import: bool = False
+    magnet_export: bool = False
     ltx_watch: bool = False
     site_checkin: bool = False
 
@@ -308,6 +310,44 @@ class MagnetImportConfig:
     download_retries: int = 5
     import_timeout_seconds: float = 1800.0
     state_store: str = "runtime/data/magnet_import_state.json"
+
+
+@dataclass
+class MagnetExportConfig:
+    daily_time: str = "21:00"
+    target: str = ""
+    source_site: str = ""
+    forum_ids: list[str] = field(default_factory=list)
+    filename_template: str = ""
+
+    def export_filename(self, cutoff: datetime) -> str:
+        template = self.filename_template or "momo_boards_{date}_{time}.csv"
+        name = template.replace("{date}", cutoff.strftime("%Y%m%d")).replace("{time}", cutoff.strftime("%H%M"))
+        return name if name.lower().endswith(".csv") else f"{name}.csv"
+
+    @classmethod
+    def from_dict(cls, values: Any) -> "MagnetExportConfig":
+        if not isinstance(values, dict):
+            return cls()
+        daily_time = str(values.get("daily_time", cls.daily_time)).strip()
+        if not re.fullmatch(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]", daily_time):
+            raise ValueError("发送时间须为 HH:MM（北京时间）")
+        target = str(values.get("target") or "").strip()
+        if target and not re.fullmatch(r"-[1-9][0-9]*|@[A-Za-z][A-Za-z0-9_]*", target):
+            raise ValueError("目标群须填写负数群 ID 或 @群用户名")
+        config = cls(
+            daily_time=daily_time,
+            target=target,
+            source_site=str(values.get("source_site") or "").strip().lower(),
+            forum_ids=list(dict.fromkeys(_clean_string_list(values.get("forum_ids")))),
+            filename_template=str(values.get("filename_template") or "").strip(),
+        )
+        sample = config.export_filename(datetime(2000, 1, 1))
+        if not re.fullmatch(r'[^<>:"/\\|?*{}\x00-\x1f\x7f]+\.csv', sample, flags=re.IGNORECASE):
+            raise ValueError("文件名须为单个文件名，占位符支持 {date} 和 {time}")
+        if len(sample.encode("utf-8")) > 240:
+            raise ValueError("生成的 CSV 文件名过长")
+        return config
 
 
 @dataclass
@@ -658,6 +698,7 @@ class AppConfig:
     quote: QuoteConfig = field(default_factory=QuoteConfig)
     chat_games: ChatGamesConfig = field(default_factory=ChatGamesConfig)
     magnet_import: MagnetImportConfig = field(default_factory=MagnetImportConfig)
+    magnet_export: MagnetExportConfig = field(default_factory=MagnetExportConfig)
     ltx_watch: LtxWatchConfig = field(default_factory=LtxWatchConfig)
     site_checkin: SiteCheckinConfig = field(default_factory=SiteCheckinConfig)
     ai: AIConfig = field(default_factory=AIConfig)
@@ -733,6 +774,7 @@ class AppConfig:
             quote=_quote_config_from_dict(data.get("quote", {})),
             chat_games=_chat_games_config_from_dict(data.get("chat_games", {})),
             magnet_import=magnet_import_config_from_dict(data.get("magnet_import", {})),
+            magnet_export=MagnetExportConfig.from_dict(data.get("magnet_export", {})),
             ltx_watch=ltx_watch_config_from_dict(data.get("ltx_watch", {})),
             site_checkin=site_checkin_config_from_dict(data.get("site_checkin", {})),
             gif=GifConfig(**data.get("gif", {})),

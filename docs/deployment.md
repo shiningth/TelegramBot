@@ -132,3 +132,13 @@ docker exec -it tgbot python /app/scripts/telegram_user_login.py
 流程为：允许的群成员上传 CSV → 下载临时文件 → `POST /api/auth/login` 登录 momo → `POST /api/data/import-jobs` 创建资源导入任务 → 轮询任务至完成 → momo 导入数据库 → 群内回复。没有直接挂载或修改 momo 数据库。
 
 上传一份 momo 支持的 CSV，检查后台 `magnet_import` 模块的最近状态、容器日志及 momo 的实际新增记录。资源导入忽略 CSV 的 ID，由 momo 本机分配；`auto_push=false`，仅入库，不自动推送。排重分两道：上传前 `telegram_bot/shared/csv_prepare.py` 先按 `magnets` 重算 32 位文件哈希写回 `magnet_hash`，再用「番号 + 哈希」向 momo 预检、把库里已有的行整行摘掉（回复里的 `{existing}`）；剩下的行由 momo 按 `magnet_hash` 唯一键再跳一次。`update_existing` 固定为 `false`（momo 无按行更新能力，置 `true` 只会新增重复行），面板上对应的勾选框已移除。预检失败（登录不上、接口报错）只记日志、不阻断导入。CSV 列名和格式需符合 momo 资源导入要求；如果新版 momo 改动了上述接口，需要调整 `telegram_bot/shared/magnetboard_api.py`。当前实现不会自动扫描启动前的历史 CSV，也不会自动重试失败的导入请求；修复故障后可重新上传触发。同一消息仅保留最近 200 条处理记录。
+
+### MOMO CSV 定时群发
+
+1. 在「功能模块 → 磁力数据导入」保存 MOMO 地址和管理员账号。群发任务通过 MOMO 的 `POST /api/data/export` 导出板块 CSV。
+2. 在「功能模块 → MOMO CSV 定时群发」填写板块 ID、目标群（负数群 ID 或公开群的 `@用户名`）和发送时间，勾选「启用定时群发」并保存。发送使用主 Telegram 会话，该账号或机器人需要已加入目标群并有发文件权限。板块 ID 可从 MOMO 导出文件的 `forum_id` 列查看。跨来源可用 `来源::板块ID` 来区分同名 ID。
+3. 首次在下一个发送时刻导出前 24 小时的新增记录，之后接续上次完成时的截止时间。默认每天北京时间 21:00。没有新增时跳过发送。导出或发送失败会在 5 分钟后重试，恢复后自动补齐未完成的时间段。
+
+「文件名模板」可填写固定名称（如 `我的板块.csv`），也可使用 `{date}` 和 `{time}` 插入导出截止时间（北京时间），例如 `板块更新_{date}_{time}.csv`。留空使用 `momo_boards_{date}_{time}.csv`，省略后缀时自动补上 `.csv`。
+
+也可修改配置文件中的 `modules.magnet_export` 和 `magnet_export`。进度记录保存在运行数据目录的 `magnet_export_state.json` 中。

@@ -298,6 +298,20 @@ class TelegramAdapter:
         logger.info("Telegram message sent: target=%s text=%s", target, _preview_text(text, 120))
         return message
 
+    async def send_group_file(self, target: str, file_path: Path, caption: str) -> None:
+        from telethon.tl import types
+
+        client = self.client
+        if not client or not self.connected:
+            raise RuntimeError("Telegram 尚未连接")
+        peer = int(target) if _looks_like_int(target) else target
+        group = await client.get_entity(peer)
+        if not isinstance(group, types.Chat) and not (
+            isinstance(group, types.Channel) and group.megagroup
+        ):
+            raise ValueError("目标必须是 Telegram 群组")
+        await client.send_file(group, str(file_path), caption=caption, force_document=True, parse_mode=None)
+
     async def iter_history_messages(self, target: str, *, min_id: int = 0) -> AsyncIterator[Any]:
         """Yield a chat's history oldest-first, strictly newer than ``min_id``."""
         if not self.client or not self.connected:

@@ -67,6 +67,7 @@ const viewIconMap = {
   moduleCheckin: "checkin",
   moduleAutoForward: "auto_forward",
   moduleMagnetImport: "magnet_import",
+  moduleMagnetExport: "magnet_import",
   moduleQuote: "quote",
   moduleChatGames: "chat_games",
   aiServices: "aiServices",
@@ -92,6 +93,7 @@ const titles = {
   moduleCheckin: ["自动签到", "定时发送 · 群组和 Bot 签到"],
   moduleAutoForward: ["自动转发", "回复转发 · ,re 快速回传"],
   moduleMagnetImport: ["磁力数据导入(momo专用)", "LTX 频道自动采集 · CSV 手动导入"],
+  moduleMagnetExport: ["MOMO CSV 定时群发", "板块增量导出 · Telegram 群组"],
   moduleQuote: ["语录贴纸", "回复消息 · 生成语录贴纸"],
   moduleChatGames: ["聊天小游戏", "幸运词 · Emoji 图谜 · 乱码解码"],
   aiServices: ["AI 服务配置", "连接服务 · 提供商类型和模型"],
@@ -113,6 +115,7 @@ const moduleViewMap = {
   site_checkin: "moduleCheckin",
   auto_forward: "moduleAutoForward",
   magnet_import: "moduleMagnetImport",
+  magnet_export: "moduleMagnetExport",
   ltx_watch: "moduleMagnetImport",
   quote: "moduleQuote",
   chat_games: "moduleChatGames",
@@ -203,6 +206,11 @@ bindSaveButton("saveSendRedPacketConfig", saveSendRedPacketConfig, "发红包配
 bindSaveButton("saveGifConfig", saveGifConfig, "GIF 配置已保存");
 bindSaveButton("saveAutoForwardConfig", saveAutoForwardConfig, "自动转发配置已保存");
 bindSaveButton("saveMagnetImportConfig", saveMagnetImportConfig, "磁力数据导入配置已保存");
+document.getElementById("magnetExportSettingsForm").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const button = document.getElementById("saveMagnetExportConfig");
+  void withSaveFeedback(button, saveMagnetExportConfig, "MOMO CSV 群发配置已保存").catch(() => {});
+});
 bindSaveButton("saveLtxWatchConfig", saveLtxWatchConfig, "LTX 采集配置已保存");
 const testLtxNotifyButton = document.getElementById("testLtxNotify");
 if (testLtxNotifyButton) {
@@ -325,6 +333,7 @@ function moduleIconKey(moduleId) {
     checkin: "checkin",
     auto_forward: "auto_forward",
     magnet_import: "magnet_import",
+    magnet_export: "magnet_import",
     ltx_watch: "magnet_import",
     quote: "quote",
     chat_games: "chat_games",
@@ -377,6 +386,10 @@ function prepareView(viewId) {
     if (module) fillMagnetImportSettings(module);
     const watcher = findModule("ltx_watch");
     if (watcher) fillLtxWatchSettings(watcher);
+  }
+  if (viewId === "moduleMagnetExport") {
+    const module = findModule("magnet_export");
+    if (module) fillMagnetExportSettings(module);
   }
   if (viewId === "moduleQuote") {
     const module = findModule("quote");
@@ -450,6 +463,10 @@ async function refreshAll() {
 async function refreshStatus() {
   const data = await getJson("/api/status");
   state.status = data;
+  if (document.getElementById("moduleMagnetExport").classList.contains("active")) {
+    const exporter = data.modules?.find((module) => module.id === "magnet_export");
+    if (exporter) renderMagnetExportStatus(exporter);
+  }
 
   document.getElementById("serviceState").textContent = data.service.state;
   document.getElementById("serviceState").className = `status-pill ${data.service.state}`;
@@ -634,6 +651,9 @@ async function toggleModuleEnabled(moduleId, enabled) {
   }
   if (moduleId === "magnet_import" && document.getElementById("moduleMagnetImport").classList.contains("active")) {
     fillMagnetImportSettings(result.module, enabled ? "模块已启用并实时生效" : "模块已禁用并实时生效");
+  }
+  if (moduleId === "magnet_export" && document.getElementById("moduleMagnetExport").classList.contains("active")) {
+    fillMagnetExportSettings(result.module);
   }
   if (moduleId === "ltx_watch" && document.getElementById("moduleMagnetImport").classList.contains("active")) {
     fillLtxWatchSettings(result.module, enabled ? "模块已启用并实时生效" : "模块已禁用并实时生效");
@@ -1714,6 +1734,46 @@ async function saveMagnetImportConfig() {
   if (index >= 0) state.modules[index] = result.module;
   fillMagnetImportSettings(result.module, result.ok ? "已保存，新的导入请求会使用新配置。" : "保存失败");
   await refreshModules();
+  return result;
+}
+
+function fillMagnetExportSettings(module) {
+  const form = document.getElementById("magnetExportSettingsForm");
+  const config = module.config || {};
+  form.elements.daily_time.value = config.daily_time || "21:00";
+  form.elements.target.value = config.target || "";
+  form.elements.source_site.value = config.source_site || "";
+  form.elements.filename_template.value = config.filename_template || "";
+  setFormLines(form, "forum_ids", config.forum_ids || []);
+  form.elements.enabled.checked = module.enabled;
+  renderMagnetExportStatus(module);
+}
+
+function renderMagnetExportStatus(module) {
+  const detail = module.enabled ? module.metrics?.detail || "等待定时导出" : "未启用";
+  const text = module.enabled && module.status === "error"
+    ? `执行失败，稍后重试 · ${detail}`
+    : detail;
+  const status = document.getElementById("magnetExportStatus");
+  if (status.textContent !== text) status.textContent = text;
+}
+
+async function saveMagnetExportConfig() {
+  const form = document.getElementById("magnetExportSettingsForm");
+  const config = {
+    daily_time: form.elements.daily_time.value,
+    target: form.elements.target.value.trim(),
+    source_site: form.elements.source_site.value.trim(),
+    filename_template: form.elements.filename_template.value.trim(),
+    forum_ids: form.elements.forum_ids.value.split("\n").map((line) => line.trim()).filter(Boolean),
+  };
+  const enabled = form.elements.enabled.checked;
+  if (enabled && (!config.target || !config.forum_ids.length)) {
+    throw new Error("请填写目标群和至少一个板块 ID");
+  }
+  const result = await putJson("/api/modules/magnet_export", { config, enabled });
+  await refreshModules();
+  fillMagnetExportSettings(findModule("magnet_export") || result.module);
   return result;
 }
 

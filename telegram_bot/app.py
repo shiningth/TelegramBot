@@ -85,6 +85,9 @@ class TelegramBotApplication:
         )
         if checkin is not None and hasattr(checkin, "set_sender"):
             checkin.set_sender(self.checkin_sender)
+        exporter = self.modules.get("magnet_export")
+        if exporter is not None and hasattr(exporter, "set_sender"):
+            exporter.set_sender(self.telegram.send_group_file)
         self.admin = AdminServer(self)
         self.loop: asyncio.AbstractEventLoop | None = None
         self.service_state = "starting"
@@ -681,6 +684,11 @@ class TelegramBotApplication:
                 if watcher is not None and hasattr(watcher, "magnet"):
                     # 采集模块复用 momo 连接信息，避免两处配置不同步
                     watcher.magnet = module.config
+                exporter = self.modules.get("magnet_export")
+                if exporter is not None and hasattr(exporter, "magnet"):
+                    exporter.magnet = module.config
+            if module_id == "magnet_export" and hasattr(module, "config"):
+                self.config.magnet_export = module.config
             if module_id == "ltx_watch" and hasattr(module, "config"):
                 self.config.ltx_watch = module.config
             if module_id == "site_checkin" and hasattr(module, "config"):

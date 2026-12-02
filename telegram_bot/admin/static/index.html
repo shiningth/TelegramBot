@@ -13,7 +13,7 @@
     <link rel="apple-touch-icon" href="/assets/apple-touch-icon.png" sizes="180x180" />
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="stylesheet" href="/styles.css?v=20261128b" />
-    <link rel="stylesheet" href="/theme.css?v=20261128b" />
+    <link rel="stylesheet" href="/theme.css?v=20261202b" />
   </head>
   <body>
     <aside class="sidebar">
@@ -43,6 +43,7 @@
             <button class="sub-nav-item" data-view="moduleCheckin" hidden><span class="nav-ico" data-icon="checkin"></span><span>自动签到</span></button>
             <button class="sub-nav-item" data-view="moduleAutoForward" hidden><span class="nav-ico" data-icon="auto_forward"></span><span>自动转发</span></button>
             <button class="sub-nav-item" data-view="moduleMagnetImport" hidden><span class="nav-ico" data-icon="magnet_import"></span><span>磁力数据导入(momo专用)</span></button>
+            <button class="sub-nav-item" data-view="moduleMagnetExport" hidden><span class="nav-ico" data-icon="magnet_import"></span><span>MOMO CSV 定时群发</span></button>
             <button class="sub-nav-item" data-view="moduleQuote" hidden><span class="nav-ico" data-icon="quote"></span><span>语录贴纸</span></button>
             <button class="sub-nav-item" data-view="moduleChatGames" hidden><span class="nav-ico" data-icon="chat_games"></span><span>聊天小游戏</span></button>
           </div>
@@ -642,6 +643,36 @@
         </section>
       </section>
 
+      <section id="moduleMagnetExport" class="view">
+        <section class="panel magnet-export-panel">
+          <p class="hint magnet-export-intro">MOMO 地址和管理员账号沿用「磁力数据导入」的配置。有新增记录时发送 CSV 附件。</p>
+          <form id="magnetExportSettingsForm" class="setting-form">
+            <div class="magnet-export-fields">
+              <label><span>目标 Telegram 群</span><input type="text" name="target" placeholder="-1001234567890 或 @群用户名" spellcheck="false" autocapitalize="off"></label>
+              <label><span>发送时间（北京时间）</span><input type="time" name="daily_time" value="21:00" required></label>
+              <label>
+                <span>板块 ID（每行一个）</span>
+                <textarea name="forum_ids" rows="4" aria-describedby="magnetExportBoardsHint" spellcheck="false"></textarea>
+                <small id="magnetExportBoardsHint" class="hint">可从 MOMO 导出的 CSV 查看 <code>forum_id</code>。跨来源可填 <code>来源::板块ID</code>。</small>
+              </label>
+              <div class="magnet-export-options">
+                <label><span>来源（可选）</span><input type="text" name="source_site" placeholder="例 sehuatang" spellcheck="false" autocapitalize="off"></label>
+                <label>
+                  <span>文件名模板（可选）</span>
+                  <input type="text" name="filename_template" placeholder="momo_boards_{date}_{time}.csv" aria-describedby="magnetExportFilenameHint" spellcheck="false" autocapitalize="off">
+                  <small id="magnetExportFilenameHint" class="hint"><code>{date}</code> 为 YYYYMMDD，<code>{time}</code> 为 HHMM，均使用北京时间。留空用默认文件名。</small>
+                </label>
+              </div>
+            </div>
+            <div class="magnet-export-actions">
+              <label class="inline-setting check-row"><span>启用定时群发</span><input type="checkbox" name="enabled"></label>
+              <span id="magnetExportStatus" class="hint" role="status">未启用</span>
+              <button id="saveMagnetExportConfig" type="submit" class="primary">保存配置</button>
+            </div>
+          </form>
+        </section>
+      </section>
+
       <section id="moduleQuote" class="view">
         <section class="panel ai-config-panel">
           <div class="panel-head">
@@ -990,6 +1021,6 @@
     </div>
 
     <div id="toastHost" class="toast-host" aria-live="polite" aria-atomic="true"></div>
-    <script src="/app.js?v=20261128b"></script>
+    <script src="/app.js?v=20261202b"></script>
   </body>
 </html>

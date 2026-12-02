@@ -1523,3 +1523,54 @@ textarea {
   resize: vertical;
   overflow-y: auto;
 }
+
+/* MOMO CSV 定时群发 */
+.magnet-export-panel {
+  max-width: 960px;
+}
+
+.magnet-export-intro {
+  margin: 0 0 20px;
+}
+
+.magnet-export-fields,
+.magnet-export-options {
+  display: grid;
+  gap: 16px 20px;
+  align-items: start;
+}
+
+.magnet-export-fields {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+#magnetExportSettingsForm label > small {
+  grid-column: 1;
+  font-weight: 400;
+}
+
+#magnetExportSettingsForm textarea {
+  width: 100%;
+  min-height: 104px !important;
+}
+
+.magnet-export-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+  border-top: 1px solid var(--hair);
+  margin-top: 6px;
+  padding-top: 14px;
+}
+
+#magnetExportStatus {
+  flex: 1 1 120px;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 650px) {
+  .magnet-export-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

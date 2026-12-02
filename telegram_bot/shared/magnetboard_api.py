@@ -1,4 +1,4 @@
-"""MagnetBoard（sehuatang-crawler）适配层：登录并调用「数据交换中心 → 导入数据」接口。
+"""MagnetBoard（sehuatang-crawler）适配层：登录并调用资源导入与导出接口。
 
 使用 momo 的资源导入任务接口；保留空 ID，由 momo 本机分配，且禁止自动推送。
 """
@@ -11,6 +11,7 @@ import logging
 import threading
 import time
 import uuid
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
@@ -122,6 +123,54 @@ def _login(base: str, username: str, password: str, client: Any) -> dict[str, st
         raise MagnetBoardError(f"MagnetBoard 登录失败（{login.status_code}）：{_error_text(data, login)}")
     token = data.get("access_token") or data.get("token")
     return {"Authorization": f"Bearer {token}"} if isinstance(token, str) and token else {}
+
+
+def export_csv_sync(
+    base_url: str,
+    username: str,
+    password: str,
+    file_path: Path,
+    *,
+    source_site: str,
+    forum_ids: list[str],
+    created_from: datetime,
+    created_before: datetime,
+) -> bool:
+    """下载指定板块的增量 CSV，返回文件是否包含数据行。"""
+    import httpx
+
+    if not forum_ids:
+        raise MagnetBoardError("请至少填写一个 MOMO 板块 ID")
+    base = ensure_http_url(base_url).rstrip("/")
+    filters = {
+        "forum_ids": forum_ids,
+        "created_from": created_from.isoformat(),
+        "created_before": created_before.isoformat(),
+        # 旧版 MOMO 只识别 date_from/date_to，后者包含上界。入库时间保存在 UTC。
+        "date_from": created_from.astimezone(timezone.utc).isoformat(),
+        "date_to": (created_before.astimezone(timezone.utc) - timedelta(microseconds=1)).isoformat(),
+    }
+    if source_site:
+        filters["source_site"] = source_site
+    timeout = httpx.Timeout(660.0, connect=15.0)
+    with netproxy.client_for(base, timeout=timeout, follow_redirects=False) as client:
+        headers = _login(base, username, password, client)
+        with client.stream("POST", f"{base}/api/data/export", json=filters, headers=headers) as response:
+            if not response.is_success:
+                response.read()
+                payload = _json_or_empty(response)
+                if response.status_code == 404 and payload.get("detail") == "没有找到符合条件的数据":
+                    return False
+                raise MagnetBoardError(f"MOMO 导出失败（{response.status_code}）：{_error_text(payload, response)}")
+            content_type = response.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+            if content_type != "text/csv":
+                raise MagnetBoardError("MOMO 导出接口未返回 CSV")
+            with file_path.open("w+b") as stream:
+                for chunk in response.iter_bytes():
+                    stream.write(chunk)
+                stream.seek(0)
+                stream.readline()  # MOMO 的 PostgreSQL CSV 固定包含单行表头。
+                return bool(stream.read(1))
 
 
 def find_existing_sync(

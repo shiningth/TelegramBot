@@ -50,7 +50,8 @@
     "user_profile": false,
     "quote": false,
     "chat_games": false,
-    "magnet_import": false
+    "magnet_import": false,
+    "magnet_export": false
   },
   "red_packet": {
     "templates": [],
@@ -411,6 +412,13 @@
     "download_retries": 5,
     "import_timeout_seconds": 1800.0,
     "state_store": "runtime/data/magnet_import_state.json"
+  },
+  "magnet_export": {
+    "daily_time": "21:00",
+    "target": "",
+    "source_site": "",
+    "forum_ids": [],
+    "filename_template": ""
   },
   "ltx_watch": {
     "dry_run": true,

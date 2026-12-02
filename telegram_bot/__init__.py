@@ -1,3 +1,3 @@
 """TelegramBot rewrite package."""
 
-__version__ = "2026.12.02.1"
+__version__ = "2026.12.02.2"

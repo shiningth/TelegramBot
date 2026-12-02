@@ -399,6 +399,7 @@
     "api_password": "",
     "update_existing": false,
     "skip_duplicates": true,
+    "auto_reply_private_chat_id": "",
     "reply_text": "已自动导入，谢谢老大",
     "manual_success_text": "资源导入完成：新增 {imported} 条，更新 {updated} 条，跳过 {skipped} 条重复记录。",
     "reply_denied_text": "仅群管理员或已授权用户可以触发导入。",

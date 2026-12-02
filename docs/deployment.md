@@ -133,6 +133,8 @@ docker exec -it tgbot python /app/scripts/telegram_user_login.py
 
 上传一份 momo 支持的 CSV，检查后台 `magnet_import` 模块的最近状态、容器日志及 momo 的实际新增记录。资源导入忽略 CSV 的 ID，由 momo 本机分配；`auto_push=false`，仅入库，不自动推送。排重分两道：上传前 `telegram_bot/shared/csv_prepare.py` 先按 `magnets` 重算 32 位文件哈希写回 `magnet_hash`，再用「番号 + 哈希」向 momo 预检、把库里已有的行整行摘掉（回复里的 `{existing}`）；剩下的行由 momo 按 `magnet_hash` 唯一键再跳一次。`update_existing` 固定为 `false`（momo 无按行更新能力，置 `true` 只会新增重复行），面板上对应的勾选框已移除。预检失败（登录不上、接口报错）只记日志、不阻断导入。CSV 列名和格式需符合 momo 资源导入要求；如果新版 momo 改动了上述接口，需要调整 `telegram_bot/shared/magnetboard_api.py`。当前实现不会自动扫描启动前的历史 CSV，也不会自动重试失败的导入请求；修复故障后可重新上传触发。同一消息仅保留最近 200 条处理记录。
 
+可把自动导入成功通知发到与 Bot 的私聊。在「磁力数据导入 → 自动导入通知私聊 ID」填写接收者的 Telegram 用户 ID，并先在该 Bot 的私聊中点击「开始」。留空时，自动导入成功通知会回复到上传文件的群或频道。手动导入结果会回复触发指令的消息。
+
 ### MOMO CSV 定时群发
 
 1. 在「功能模块 → 磁力数据导入」保存 MOMO 地址和管理员账号。群发任务通过 MOMO 的 `POST /api/data/export` 导出板块 CSV。

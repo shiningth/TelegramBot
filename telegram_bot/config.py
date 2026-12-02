@@ -287,6 +287,7 @@ class MagnetImportConfig:
     api_password: str = ""
     update_existing: bool = False
     skip_duplicates: bool = True
+    auto_reply_private_chat_id: str = ""
     reply_text: str = (
         "✅ 已自动导入 {file}\n"
         "校对：共 {total} 行，有效 {valid} 行，文件内重复 {dupes} 行，坏行 {invalid} 行\n"
@@ -1088,6 +1089,9 @@ def magnet_import_config_from_dict(data: Any) -> MagnetImportConfig:
         return values
 
     watch_chats = data.get("watch_chats")
+    private_chat_id = str(data.get("auto_reply_private_chat_id") or "").strip()
+    if private_chat_id and not re.fullmatch(r"[1-9][0-9]{0,15}", private_chat_id):
+        raise ValueError("自动导入通知私聊 ID 须填写正数 Telegram 用户 ID")
     return MagnetImportConfig(
         manual_only=bool(data.get("manual_only", defaults.manual_only)),
         manual_commands=_commands("manual_commands"),
@@ -1108,6 +1112,7 @@ def magnet_import_config_from_dict(data: Any) -> MagnetImportConfig:
         # 也不能关掉「跳过重复」。两个开关从面板移除，这里固定成唯一正确取值。
         update_existing=False,
         skip_duplicates=True,
+        auto_reply_private_chat_id=private_chat_id,
         reply_text=_text("reply_text"),
         manual_success_text=_text("manual_success_text"),
         reply_denied_text=_text("reply_denied_text"),

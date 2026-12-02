@@ -1670,6 +1670,7 @@ function fillMagnetImportSettings(module, notice = "") {
   setFormValue(form, "api_password", "");
   resetSecretInput(form.elements.api_password);
   setFormValue(form, "import_timeout_seconds", config.import_timeout_seconds ?? 1800);
+  setFormValue(form, "auto_reply_private_chat_id", config.auto_reply_private_chat_id || "");
   setFormValue(form, "reply_text", config.reply_text || "");
   setFormValue(form, "manual_success_text", config.manual_success_text || "");
   setFormValue(form, "reply_denied_text", config.reply_denied_text || "");
@@ -1713,6 +1714,7 @@ function collectMagnetImportSettings() {
     api_base_url: form.elements.api_base_url.value.trim(),
     api_username: form.elements.api_username.value.trim(),
     import_timeout_seconds: Number(form.elements.import_timeout_seconds.value || 1800),
+    auto_reply_private_chat_id: form.elements.auto_reply_private_chat_id.value.trim(),
     reply_text: form.elements.reply_text.value.trim(),
     manual_success_text: form.elements.manual_success_text.value.trim(),
     reply_denied_text: form.elements.reply_denied_text.value.trim(),

@@ -279,11 +279,13 @@ class MagnetImportModule:
             stats = payload.get("data") if isinstance(payload.get("data"), dict) else {}
             template = self.config.manual_success_text if command is not None else self.config.reply_text
             if template.strip():
+                private_chat_id = self.config.auto_reply_private_chat_id if command is None else ""
+                reply_to = None if private_chat_id else (command.id if command is not None else message.id)
                 await self._reply(
                     client,
-                    message.chat_id,
+                    private_chat_id or message.chat_id,
                     template,
-                    reply_to=command.id if command else message.id,
+                    reply_to=reply_to,
                     **self._stat_values(
                         stats,
                         name,
@@ -420,7 +422,7 @@ class MagnetImportModule:
         try:
             await client.send_message(int(chat_id), text, reply_to=reply_to)
         except Exception:
-            logger.warning("Could not send magnet import reply", exc_info=True)
+            logger.warning("Could not send magnet import reply to chat_id=%s", chat_id, exc_info=True)
 
     def _name_matches(self, name: str) -> bool:
         try:

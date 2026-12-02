@@ -614,6 +614,12 @@
             </div>
 
             <p class="hint wide-field section-hint"><strong>回复文案</strong>：可用占位符 <code>{file}</code>、<code>{size}</code>、<code>{max_size}</code>、<code>{command}</code>、<code>{imported}</code>、<code>{updated}</code>、<code>{skipped}</code>、<code>{errors}</code>、<code>{total}</code>；写错的占位符会原样显示。留空则恢复默认文案。</p>
+            <label class="stacked">
+              <span>自动导入通知私聊 ID（可选）</span>
+              <input name="auto_reply_private_chat_id" type="text" inputmode="numeric" maxlength="16"
+                     aria-describedby="magnetImportPrivateReplyHint" placeholder="填写接收者的 Telegram 用户 ID">
+            </label>
+            <p id="magnetImportPrivateReplyHint" class="hint">接收者需先在 Bot 私聊中点击「开始」。填写后自动导入成功通知发到该私聊，留空时回复到来源群。</p>
             <label class="stacked"><span>自动导入成功回复</span><textarea name="reply_text" rows="2" placeholder="已自动导入，谢谢老大"></textarea></label>
             <label class="stacked"><span>手动导入成功回复</span><textarea name="manual_success_text" rows="2"></textarea></label>
             <label class="stacked"><span>无权限提示</span><textarea name="reply_denied_text" rows="2"></textarea></label>
@@ -1021,6 +1027,6 @@
     </div>
 
     <div id="toastHost" class="toast-host" aria-live="polite" aria-atomic="true"></div>
-    <script src="/app.js?v=20261202b"></script>
+    <script src="/app.js?v=20261202c"></script>
   </body>
 </html>

@@ -165,6 +165,26 @@ def test_state_survives_restart(tmp_path: Path) -> None:
     assert importer.calls == []
 
 
+def test_auto_import_can_send_success_to_private_chat(tmp_path: Path) -> None:
+    module = make_module(tmp_path)
+    client = FakeClient()
+    module.update_config({"auto_reply_private_chat_id": " 123456789 "})
+    assert module.card.config["auto_reply_private_chat_id"] == "123456789"
+
+    result = asyncio.run(_dispatch(module, make_message(), client))
+
+    assert result.status == "handled"
+    assert len(client.sent) == 1
+    assert client.sent[0]["chat_id"] == 123456789
+    assert client.sent[0]["reply_to"] is None
+    assert client.sent[0]["text"].startswith("✅ 已自动导入")
+
+    module.update_config({"auto_reply_private_chat_id": ""})
+    asyncio.run(_dispatch(module, make_message(message_id=8), client))
+    assert client.sent[-1]["chat_id"] == CHAT_ID
+    assert client.sent[-1]["reply_to"] == 8
+
+
 def test_ignores_unmatched_messages(tmp_path: Path) -> None:
     importer = FakeImporter()
     module = make_module(tmp_path, importer)
@@ -582,11 +602,12 @@ def test_manual_command_still_works_in_auto_mode(tmp_path):
     """自动模式下，回复 CSV 发 /导入 仍然要能手动触发（手动模式在任何情况下都生效）。"""
     importer = FakeImporter()
     module = make_module(tmp_path, importer, manual_only=False,
-                         sender_ids=["123"], sender_usernames=[])
+                         sender_ids=["123"], sender_usernames=[], auto_reply_private_chat_id="123456789")
     client = ManualClient()
     command = make_command(make_message())
     asyncio.run(_dispatch(module, command, client))
     assert len(importer.calls) == 1
+    assert client.sent[-1]["chat_id"] == CHAT_ID
     assert client.sent[-1]["reply_to"] == command.id
 
 

@@ -19,6 +19,10 @@ Keep pull_policy: never on this NAS; the image is built locally and only then pu
 Preserve all existing bind mounts and environment settings.
 Verify container health, /login and authenticated admin functionality after deployment.
 
+## 2026.12.02.2
+
+- 磁力数据导入支持将自动导入成功通知发送到指定的 Bot 私聊。在 8088 后台填写接收者的 Telegram 用户 ID 即可启用。
+
 ## 2026.12.02.1
 
 - 新增 MOMO CSV 定时群发。按板块和入库时间增量导出，有新增时将 CSV 附件发到指定 Telegram 群。

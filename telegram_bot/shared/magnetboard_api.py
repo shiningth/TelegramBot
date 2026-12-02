@@ -344,28 +344,45 @@ class ExistingLookup:
         logger.info("momo precheck index primed: site=%s rows=%d codes=%d", site, total, len(index))
         return total
 
+    def site_total(self, source_site: str = "") -> int | None:
+        """轻量查询某来源的总记录数（1 次请求）。
+
+        调用方据此决定「值不值得整表建索引」：小站（几百到几千）建索引、本地精确预检；
+        大站（上万级）建索引太慢也不现实，直接跳过客户端预检，交 momo 导入任务判重。
+        """
+        site = source_site or self._source_site
+        self.open()
+        response = self._client.get(
+            f"{self._base}/api/magnets",
+            headers=self._headers,
+            params={"source_site": site, "page": 1, "page_size": 1},
+        )
+        payload = _json_or_empty(response)
+        if response.status_code >= 400 or payload.get("success") is False:
+            raise MagnetBoardError(f"momo 查询失败（{response.status_code}）：{_error_text(payload, response)}")
+        block = payload.get("data")
+        if isinstance(block, dict):
+            try:
+                return int(block.get("total"))
+            except (TypeError, ValueError):
+                return None
+        return None
+
     def find(self, code: str, ed2k: str, source_site: str = "") -> dict[str, Any] | None:
         wanted = magnet_fingerprint(ed2k)
         if not code or not wanted:
             return None
         target_site = source_site or self._source_site
         site_index = self._indexes.get(target_site)
-        if site_index is not None:
-            # 索引已经整表拉过：本地比对，不再打接口
-            bucket = site_index.get(code.strip().upper())
-            return {"code": code} if bucket and wanted in bucket else None
-        self.open()
-        response = self._client.get(
-            f"{self._base}/api/magnets",
-            headers=self._headers,
-            params={"q": code, "page_size": 50},
-        )
-        payload = _json_or_empty(response)
-        if response.status_code >= 400 or payload.get("success") is False:
-            raise MagnetBoardError(f"momo 查询失败（{response.status_code}）：{_error_text(payload, response)}")
-        block = payload.get("data")
-        rows = block.get("data") if isinstance(block, dict) else block
-        return _find_in_rows(rows, source_site=target_site, wanted=wanted)
+        if site_index is None:
+            # 该来源没有整表索引：不再逐行打接口。
+            # momo 单条查询受服务端限速（实测并发也只到 ~2 行/秒），几千行会跑成几十分钟；
+            # 导入任务本身按 (magnet_hash, source_site) 唯一键去重，并在 stats 里回报
+            # skipped/imported，所以这里判「未知」，把判重交给 momo。
+            return None
+        # 索引已经整表拉过：本地比对，不再打接口
+        bucket = site_index.get(code.strip().upper())
+        return {"code": code} if bucket and wanted in bucket else None
 
     def __call__(self, code: str, ed2k: str, source_site: str = "") -> bool:
         return self.find(code, ed2k, source_site) is not None

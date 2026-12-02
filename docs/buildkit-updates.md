@@ -19,6 +19,13 @@ Keep pull_policy: never on this NAS; the image is built locally and only then pu
 Preserve all existing bind mounts and environment settings.
 Verify container health, /login and authenticated admin functionality after deployment.
 
+## 2026.12.03.1
+
+- 修复 CSV 导入（magnet_import）在某些来源下极慢的问题：d25c5fb 起预检索引按来源分区，但调用方仍写死 `source_site="ltx"`、`prime()` 不传参 → 只给 ltx 建索引；非 ltx 来源（如 agaghhh，全库 16 万条）的每一行都退回 momo 单条查询，服务端限速约 2 行/秒，几百行就要跑几十分钟。
+- `ExistingLookup` 新增 `site_total()`，`find()` 在「该来源没有整表索引」时不再逐行打接口，直接判「未知」交 momo 判重；`magnet_import` 改为按 CSV 实际出现的 `source_site` 建索引，来源记录数超过 `_PRECHECK_MAX_RECORDS`（20000）则跳过客户端预检、直接交 momo 导入任务按 `(magnet_hash, source_site)` 唯一键去重（momo 的 stats 会回报 skipped/imported，回复里的「跳过」即真实值）。
+- 效果：大来源导入不再逐行查询，耗时从数十分钟降到「下载 + 上传」的数秒～数十秒；小来源（如 ltx）仍保留本地精确预检。
+- 测试：`tests/test_magnetboard_api.py::test_existing_lookup_uses_primed_index`、`tests/test_csv_prepare.py`、`tests/test_magnet_import.py` 全绿。
+
 ## 2026.12.02.2
 
 - 磁力数据导入支持将自动导入成功通知发送到指定的 Bot 私聊。在 8088 后台填写接收者的 Telegram 用户 ID 即可启用。

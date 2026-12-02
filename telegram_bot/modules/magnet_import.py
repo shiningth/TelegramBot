@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import csv
 import json
 import logging
 import re
@@ -24,6 +25,31 @@ logger = logging.getLogger(__name__)
 
 Importer = Callable[..., dict[str, Any]]
 _STATE_LIMIT = 200
+# 某来源超过这么多条就不再整表拉索引：建索引要几十分钟、也不现实，
+# 直接跳过客户端预检，交 momo 导入任务按 (magnet_hash, source_site) 唯一键判重。
+_PRECHECK_MAX_RECORDS = 20000
+
+
+def _csv_source_sites(path: Path) -> list[str]:
+    """读出 CSV 里出现的 source_site（去重保序，最多 10 个）。
+
+    用来决定给哪些来源建预检索引；没有 source_site 列就返回空（不预检，交 momo 判重）。
+    """
+    sites: list[str] = []
+    try:
+        with path.open("r", encoding="utf-8-sig", newline="") as handle:
+            reader = csv.DictReader(handle)
+            if not reader.fieldnames or "source_site" not in reader.fieldnames:
+                return []
+            for row in reader:
+                site = str(row.get("source_site") or "").strip()
+                if site and site not in sites:
+                    sites.append(site)
+                    if len(sites) >= 10:
+                        break
+    except OSError:
+        return []
+    return sites
 _FIELD_PATTERN = re.compile(r"\{([A-Za-z_][A-Za-z0-9_]*)\}")
 _MENTION_PATTERN = re.compile(r"^@([A-Za-z0-9_]+)\s+(\S.*)$", re.S)
 
@@ -225,12 +251,27 @@ class MagnetImportModule:
                         prime = getattr(lookup, "prime", None)
                         if prime is not None:
                             self._set_last(name, "importing", "读取 momo 索引…")
-                            try:
-                                rows = await asyncio.to_thread(prime)
-                                logger.info("Magnet import %s: precheck index rows=%s", name, rows)
-                            except Exception:
-                                # 拉索引失败就退回逐条查询，慢一点但结果一样
-                                logger.warning("magnet import precheck index failed, falling back to per-row queries", exc_info=True)
+                            for site in _csv_source_sites(dest):
+                                # 小站建索引、本地精确预检；大站跳过，交 momo 判重
+                                try:
+                                    total = await asyncio.to_thread(lookup.site_total, site)
+                                except Exception:
+                                    total = None
+                                if total is not None and total > _PRECHECK_MAX_RECORDS:
+                                    logger.info(
+                                        "Magnet import %s: site=%s has %s records, skip client precheck (momo dedups)",
+                                        name, site, total,
+                                    )
+                                    continue
+                                try:
+                                    rows = await asyncio.to_thread(prime, site)
+                                    logger.info("Magnet import %s: precheck index primed site=%s rows=%s", name, site, rows)
+                                except Exception:
+                                    # 建索引失败就不预检这一站，交 momo 判重（导入不该因此中断）
+                                    logger.warning(
+                                        "magnet import precheck index failed for site=%s, rely on momo dedup",
+                                        site, exc_info=True,
+                                    )
                     prepared = await asyncio.to_thread(
                         prepare_csv,
                         dest,

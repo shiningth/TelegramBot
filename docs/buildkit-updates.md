@@ -19,6 +19,11 @@ Keep pull_policy: never on this NAS; the image is built locally and only then pu
 Preserve all existing bind mounts and environment settings.
 Verify container health, /login and authenticated admin functionality after deployment.
 
+## 2026.12.02.1
+
+- 新增 MOMO CSV 定时群发。按板块和入库时间增量导出，有新增时将 CSV 附件发到指定 Telegram 群。
+- 8088 后台新增群发设置和文件名模板，支持固定文件名及 `{date}`、`{time}` 占位符。表单适配桌面和手机。
+
 ## 2026.11.28.2
 
 - WebUI 新增版本号展示：左侧栏品牌区 `TelegramBot` 下方（`#appVersion`）与仪表盘「设备信息」首行「应用版本」同步显示当前运行版本号及 7 位提交短 SHA（如 `v2026.11.28.2 · <sha>`），悬停提示附带完整构建标签。

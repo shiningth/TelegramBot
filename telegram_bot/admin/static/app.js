@@ -50,6 +50,8 @@ const ICONS = {
   aiServices: '<path d="M12 4v4M12 16v4M4 12h4M16 12h4"/><circle cx="12" cy="12" r="4"/><path d="M6.5 6.5 9 9M15 15l2.5 2.5M17.5 6.5 15 9M9 15l-2.5 2.5"/>',
   aiUsage: '<path d="M5 19V5"/><path d="M5 19h15"/><path d="M8 15l3-4 3 2 4-6"/><circle cx="11" cy="11" r="1.5"/><circle cx="18" cy="7" r="1.5"/>',
   logs: '<path d="M6 4h12v16H6z"/><path d="M9 8h6M9 12h6M9 16h4"/>',
+  history: '<path d="M3 12a9 9 0 1 1 2.6 6.4M3 6v6h6M12 7v5l3 2"/>',
+  close: '<path d="m6 6 12 12M18 6 6 18"/>',
   settings: '<circle cx="12" cy="12" r="3"/><path d="M12 4v2M12 18v2M4 12h2M18 12h2M6.3 6.3l1.4 1.4M16.3 16.3l1.4 1.4M17.7 6.3l-1.4 1.4M7.7 16.3l-1.4 1.4"/>',
   chevronUp: '<path d="m6 15 6-6 6 6"/>',
   chevronDown: '<path d="m6 9 6 6 6-6"/>',
@@ -158,6 +160,11 @@ document.addEventListener("click", (event) => {
 });
 document.addEventListener("keydown", (event) => {
   if (event.key === "Escape") closeServiceMenu();
+});
+
+let versionHistoryRequest = null;
+document.querySelectorAll("[data-version-history]").forEach((button) => {
+  button.addEventListener("click", openVersionHistory);
 });
 
 document.getElementById("refreshLogs").addEventListener("click", refreshLogs);
@@ -497,14 +504,17 @@ async function refreshStatus() {
 
   document.getElementById("serviceState").textContent = data.service.state;
   document.getElementById("serviceState").className = `status-pill ${data.service.state}`;
-  const versionEl = document.getElementById("appVersion");
   const versionText = data.project?.version || "";
-  if (versionEl) {
-    versionEl.textContent = versionText;
-    versionEl.hidden = !versionText;
-    const build = data.project?.build || "";
-    versionEl.title = build && build !== versionText ? `${versionText} (${build})` : versionText;
-  }
+  const build = data.project?.build || "";
+  document.querySelectorAll("[data-version-history]").forEach((button) => {
+    button.textContent = versionText;
+    button.title = build ? `查看更新历史（构建：${build}）` : "查看更新历史";
+    button.setAttribute("aria-label", `${versionText}，查看更新历史`);
+  });
+  document.getElementById("appVersion").hidden = !versionText;
+  document.getElementById("deviceVersionLabel").hidden = !versionText;
+  document.getElementById("deviceVersion").hidden = !versionText;
+  document.getElementById("versionHistoryCurrent").textContent = `当前版本 ${versionText}`;
 
   ingestMetricHistory(data);
 
@@ -514,16 +524,75 @@ async function refreshStatus() {
   drawCharts();
 }
 
+async function openVersionHistory() {
+  const dialog = document.getElementById("versionHistoryDialog");
+  const list = document.getElementById("versionHistoryList");
+  const status = document.getElementById("versionHistoryStatus");
+  list.hidden = true;
+  renderVersionDetails(null);
+  status.hidden = false;
+  status.textContent = "正在加载更新历史…";
+  dialog.showModal();
+
+  const request = versionHistoryRequest ??= getJson("/api/version-history");
+  try {
+    const { releases } = await request;
+    if (!dialog.open) return;
+    if (!releases.length) {
+      status.textContent = "暂无更新历史";
+      return;
+    }
+    const selected = releases.find((release) => release.version === state.status?.project?.app_version) || releases[0];
+    list.replaceChildren(...releases.map((release) => {
+      const label = document.createElement("label");
+      const input = document.createElement("input");
+      input.type = "radio";
+      input.name = "historyVersion";
+      input.checked = release === selected;
+      input.addEventListener("change", () => renderVersionDetails(release));
+      const info = document.createElement("span");
+      const version = document.createElement("strong");
+      version.textContent = release.version;
+      const date = document.createElement("time");
+      date.dateTime = date.textContent = release.date;
+      info.append(version, date);
+      label.append(input, info);
+      return label;
+    }));
+    status.hidden = true;
+    list.hidden = false;
+    list.querySelector(":checked").parentElement.scrollIntoView({ block: "nearest", inline: "nearest" });
+    renderVersionDetails(selected);
+  } catch {
+    if (versionHistoryRequest === request) versionHistoryRequest = null;
+    status.textContent = "更新历史加载失败，请关闭后重试。";
+  }
+}
+
+function renderVersionDetails(release) {
+  const version = document.getElementById("versionHistoryVersion");
+  const date = document.getElementById("versionHistoryDate");
+  const notes = document.getElementById("versionHistoryNotes");
+  version.hidden = date.hidden = notes.hidden = !release;
+  if (!release) return;
+
+  version.textContent = release.version;
+  date.dateTime = date.textContent = release.date;
+  notes.innerHTML = release.notes.map((note) => {
+    const text = escapeHtml(note).replace(/\n[ \t]+(- )?/g, (_, bullet) => bullet ? "\n• " : " ");
+    const formatted = text.replace(/`([^`\n]+)`|\*\*([^*\n]+)\*\*/g, (_, code, strong) =>
+      code ? `<code>${code}</code>` : `<strong>${strong}</strong>`);
+    return `<li>${formatted}</li>`;
+  }).join("");
+  document.getElementById("versionHistoryDetails").scrollTop = 0;
+}
+
 function renderDevice(data) {
   const device = data.system.device;
-  const list = document.getElementById("deviceInfo");
-  list.innerHTML = "";
-  if (data.project?.version) addKv(list, "应用版本", data.project.version);
-  addKv(list, "主机名", device.hostname);
-  addKv(list, "操作系统", device.os);
-  addKv(list, "内核版本", device.system_platform);
-  addKv(list, "架构", device.architecture);
-  addKv(list, "运行时间", formatDuration(device.uptime_seconds));
+  const fields = { ...device, uptime: formatDuration(device.uptime_seconds) };
+  document.querySelectorAll("#deviceInfo [data-device-field]").forEach((field) => {
+    field.textContent = fields[field.dataset.deviceField];
+  });
 }
 
 function renderHardware(data) {

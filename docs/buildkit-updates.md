@@ -19,6 +19,10 @@ Keep pull_policy: never on this NAS; the image is built locally and only then pu
 Preserve all existing bind mounts and environment settings.
 Verify container health, /login and authenticated admin functionality after deployment.
 
+## 2026.12.03.3
+
+- 新增更新历史。点击侧栏版号或仪表盘「设备信息」中的应用版本，即可查看当前及历史版本的发布日期和变更说明。
+
 ## 2026.12.03.2
 
 - 将群聊 CSV 导入、LTX 频道采集、MOMO CSV 定时群发和最近导入活动统一到磁力数据导入页面，支持拖拽排序和查看导入历史。

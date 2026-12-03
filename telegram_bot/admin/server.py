@@ -33,6 +33,17 @@ class _PayloadTooLargeError(Exception):
     pass
 
 
+def _parse_release_history(markdown: str) -> list[dict[str, Any]]:
+    sections = re.split(r"^## (\d{4}\.\d{1,2}\.\d{1,2}\.\d+)[ \t]*$", markdown, flags=re.M)
+    releases = []
+    for version, body in zip(sections[1::2], sections[2::2]):
+        year, month, day, _ = version.split(".")
+        notes = re.findall(r"^- (\S[^\n]*(?:\n[ \t]+[^\n]*)*)", body, flags=re.M)
+        if notes:
+            releases.append({"version": version, "date": f"{year}-{month.zfill(2)}-{day.zfill(2)}", "notes": notes})
+    return releases
+
+
 def _admin_auth_enabled(admin: Any) -> bool:
     return bool(str(getattr(admin, "username", "") or "")) and bool(str(getattr(admin, "password", "") or ""))
 
@@ -326,6 +337,14 @@ class AdminServer:
                 query = urllib.parse.parse_qs(parsed.query)
                 if parsed.path == "/api/status":
                     self._json(app.status_snapshot())
+                elif parsed.path == "/api/version-history":
+                    try:
+                        markdown = (app.project_root / "docs" / "buildkit-updates.md").read_text(encoding="utf-8")
+                    except (OSError, UnicodeError):
+                        logger.exception("Failed to read release history")
+                        self._json({"error": "无法读取更新历史"}, HTTPStatus.INTERNAL_SERVER_ERROR)
+                        return
+                    self._json({"releases": _parse_release_history(markdown)})
                 elif parsed.path == "/api/modules":
                     self._json({"modules": app.modules.cards()})
                 elif parsed.path == "/api/modules/magnet_import/history":

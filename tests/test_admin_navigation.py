@@ -8,6 +8,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from telegram_bot.admin.server import _parse_release_history
 from telegram_bot.config import AppConfig
 from telegram_bot.modules import create_default_registry
 
@@ -231,8 +232,39 @@ def test_admin_webui_displays_app_version() -> None:
     theme_css = (admin_static / "theme.css").read_text(encoding="utf-8")
     app_js = (admin_static / "app.js").read_text(encoding="utf-8")
 
-    assert 'id="appVersion"' in index_html
+    assert '<button id="appVersion"' in index_html
+    assert 'id="deviceVersion"' in index_html
+    assert index_html.count('aria-controls="versionHistoryDialog"') == 2
+    assert '<dialog id="versionHistoryDialog"' in index_html
     assert ".brand .brand-version" in theme_css
     assert "text-transform: none" in theme_css
     assert 'getElementById("appVersion")' in app_js
-    assert 'addKv(list, "应用版本", data.project.version)' in app_js
+    assert 'getJson("/api/version-history")' in app_js
+
+
+def test_release_history_uses_version_headings_and_release_notes() -> None:
+    markdown = """# Image updates
+
+- Deployment instructions
+
+## 2026.12.03.2
+
+- New dashboard
+
+## 2026.11.9.7
+
+- Fixed import
+  for older CSV files
+  - Added a fallback
+- Updated settings
+
+Rollback version: internal
+"""
+    assert _parse_release_history(markdown) == [
+        {"version": "2026.12.03.2", "date": "2026-12-03", "notes": ["New dashboard"]},
+        {
+            "version": "2026.11.9.7",
+            "date": "2026-11-09",
+            "notes": ["Fixed import\n  for older CSV files\n  - Added a fallback", "Updated settings"],
+        },
+    ]

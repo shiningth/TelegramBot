@@ -13,7 +13,7 @@
     <link rel="apple-touch-icon" href="/assets/apple-touch-icon.png" sizes="180x180" />
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="stylesheet" href="/styles.css?v=20261203g" />
-    <link rel="stylesheet" href="/theme.css?v=20261203f" />
+    <link rel="stylesheet" href="/theme.css?v=20261203g" />
   </head>
   <body>
     <aside class="sidebar">
@@ -22,7 +22,8 @@
         <div class="brand-meta">
           <strong>TelegramBot</strong>
           <small>NAS 控制台</small>
-          <small id="appVersion" class="brand-version" hidden></small>
+          <button id="appVersion" class="brand-version version-history-trigger" type="button" data-version-history
+            aria-haspopup="dialog" aria-controls="versionHistoryDialog" hidden></button>
         </div>
       </div>
       <nav class="side-nav">
@@ -92,7 +93,18 @@
             <div class="panel-head">
               <h2>设备信息</h2>
             </div>
-            <dl id="deviceInfo" class="kv lines"></dl>
+            <dl id="deviceInfo" class="kv lines">
+              <dt id="deviceVersionLabel" hidden>应用版本</dt>
+              <dd id="deviceVersion" hidden>
+                <button class="version-history-trigger" type="button" data-version-history
+                  aria-haspopup="dialog" aria-controls="versionHistoryDialog"></button>
+              </dd>
+              <dt>主机名</dt><dd data-device-field="hostname"></dd>
+              <dt>操作系统</dt><dd data-device-field="os"></dd>
+              <dt>内核版本</dt><dd data-device-field="system_platform"></dd>
+              <dt>架构</dt><dd data-device-field="architecture"></dd>
+              <dt>运行时间</dt><dd data-device-field="uptime"></dd>
+            </dl>
           </section>
 
           <section class="panel hardware-panel">
@@ -1177,6 +1189,25 @@
       </section>
     </main>
 
+    <dialog id="versionHistoryDialog" class="version-history" aria-labelledby="versionHistoryTitle">
+      <header class="version-history-header">
+        <h2 id="versionHistoryTitle"><span data-icon="history" aria-hidden="true"></span>更新历史</h2>
+        <form method="dialog">
+          <button type="submit" aria-label="关闭更新历史" autofocus><span data-icon="close" aria-hidden="true"></span></button>
+        </form>
+      </header>
+      <div class="version-history-body">
+        <div id="versionHistoryList" class="version-history-list" role="radiogroup" aria-label="历史版本" hidden></div>
+        <section id="versionHistoryDetails" class="version-history-details" aria-label="版本详情" tabindex="0">
+          <p id="versionHistoryStatus" role="status"></p>
+          <h3 id="versionHistoryVersion" hidden></h3>
+          <time id="versionHistoryDate" hidden></time>
+          <ul id="versionHistoryNotes" hidden></ul>
+        </section>
+      </div>
+      <footer id="versionHistoryCurrent" class="version-history-footer"></footer>
+    </dialog>
+
     <div id="dirtyBar" class="dirty-bar" hidden role="status" aria-live="polite">
       <span class="dirty-dot" aria-hidden="true"></span>
       <span>未保存 · <strong id="dirtyBarLabel">当前设置</strong></span>
@@ -1202,6 +1233,6 @@
         </div>
       </div>
     </template>
-    <script src="/app.js?v=20261203h"></script>
+    <script src="/app.js?v=20261203i"></script>
   </body>
 </html>

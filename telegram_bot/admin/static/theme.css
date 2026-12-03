@@ -114,14 +114,225 @@ body::before {
   font-variant-numeric: tabular-nums;
   letter-spacing: 0;
   text-transform: none;
-  color: var(--ink-3);
   white-space: nowrap;
+  max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-.brand .brand-version[hidden] {
-  display: none !important;
+.version-history-trigger {
+  min-height: 28px;
+  height: auto;
+  max-width: 100%;
+  padding: 4px 8px;
+  color: var(--amber-ink);
+  background: var(--amber-soft);
+  border-color: var(--amber-line);
+  overflow-wrap: anywhere;
+}
+
+.version-history-trigger:hover {
+  color: var(--amber-ink);
+  border-color: var(--amber-ink);
+}
+
+.version-history {
+  width: min(840px, calc(100% - 24px));
+  max-width: none;
+  height: min(570px, calc(100dvh - 24px));
+  max-height: none;
+  padding: 0;
+  overflow: hidden;
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--hair-strong);
+  border-radius: var(--r-panel);
+  box-shadow: var(--shadow-2);
+}
+
+.version-history[open] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr) auto;
+}
+
+.version-history::backdrop {
+  background: rgb(20 24 28 / 48%);
+}
+
+body:has(.version-history[open]) {
+  overflow: hidden;
+}
+
+.version-history-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--hair);
+}
+
+.version-history-header h2 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.version-history-header h2 span,
+.version-history-header button {
+  display: grid;
+  place-items: center;
+}
+
+.version-history-header h2 span {
+  width: 36px;
+  height: 36px;
+  color: var(--amber-ink);
+  background: var(--amber-soft);
+  border-radius: var(--r-ctl);
+}
+
+.version-history-header button {
+  width: 44px;
+  height: 44px;
+  padding: 0;
+}
+
+.version-history-header svg {
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.9;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.version-history-body {
+  display: flex;
+  min-height: 0;
+}
+
+.version-history-list:not([hidden]) {
+  display: flex;
+  flex: 0 0 176px;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  background: var(--surface-2);
+  border-inline-end: 1px solid var(--hair);
+}
+
+.version-history-list label {
+  position: relative;
+  flex: none;
+}
+
+.version-history-list input {
+  position: absolute;
+  margin: 0;
+  opacity: 0;
+}
+
+.version-history-list label > span {
+  display: grid;
+  gap: 4px;
+  padding: 8px 10px;
+  cursor: pointer;
+  border: 1px solid transparent;
+  border-radius: var(--r-ctl);
+}
+
+.version-history-list label:hover > span {
+  background: var(--surface-3);
+}
+
+.version-history-list input:checked + span {
+  color: var(--amber-ink);
+  background: var(--amber-soft);
+  border-color: var(--amber-line);
+}
+
+.version-history-list input:focus-visible + span {
+  outline: 2px solid var(--amber-ink);
+  outline-offset: -2px;
+}
+
+.version-history time {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.version-history-details {
+  flex: 1;
+  min-width: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 20px clamp(14px, 3vw, 26px);
+  font-size: 14px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+
+.version-history-details:focus-visible {
+  outline: 2px solid var(--amber-ink);
+  outline-offset: -2px;
+}
+
+.version-history-details h3 {
+  margin: 0;
+  font-size: 24px;
+}
+
+.version-history-details ul {
+  margin: 12px 0 0;
+  padding: 0 0 0 18px;
+}
+
+.version-history-details li {
+  padding: 10px 0;
+  border-top: 1px solid var(--hair);
+  white-space: pre-line;
+}
+
+.version-history-details code {
+  padding: 1px 3px;
+  background: var(--surface-3);
+  border-radius: 4px;
+}
+
+.version-history-footer {
+  padding: 12px 16px;
+  color: var(--muted);
+  background: var(--surface-2);
+  border-top: 1px solid var(--hair);
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 560px) {
+  .version-history-body {
+    flex-direction: column;
+  }
+
+  .version-history-list:not([hidden]) {
+    flex: none;
+    flex-direction: row;
+    border-inline-end: 0;
+    border-bottom: 1px solid var(--hair);
+  }
+
+  .version-history-list label > span {
+    min-width: 106px;
+  }
+}
+
+@media (pointer: coarse) {
+  .version-history-trigger {
+    min-height: 44px;
+  }
 }
 
 .side-nav {

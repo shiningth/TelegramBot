@@ -24,7 +24,7 @@ RUN PIP_INDEX_URL="$PIP_INDEX_URL" pip install --no-cache-dir --retries 5 -r req
 COPY telegram_bot ./telegram_bot
 COPY scripts ./scripts
 COPY README.md ./README.md
-COPY docs/telegram-api.md docs/deployment.md ./docs/
+COPY docs/telegram-api.md docs/deployment.md docs/buildkit-updates.md ./docs/
 RUN mkdir -p /data/config /app/sessions /app/runtime
 
 # ============================================================

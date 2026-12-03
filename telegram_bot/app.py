@@ -85,6 +85,9 @@ class TelegramBotApplication:
         )
         if checkin is not None and hasattr(checkin, "set_sender"):
             checkin.set_sender(self.checkin_sender)
+        magnet_import = self.modules.get("magnet_import")
+        if magnet_import is not None and hasattr(magnet_import, "set_telegram_adapter"):
+            magnet_import.set_telegram_adapter(self.telegram)
         exporter = self.modules.get("magnet_export")
         if exporter is not None and hasattr(exporter, "set_sender"):
             exporter.set_sender(self.telegram.send_group_file)
@@ -542,7 +545,18 @@ class TelegramBotApplication:
             used.append(str(getattr(ltx.config, "session_name", "ltx_user")))
         return used
 
-    def session_login_state(self) -> dict[str, Any]:
+    def session_login_state(self, *, identify: bool = False) -> dict[str, Any]:
+        telegram = self.config.telegram
+        if identify and self.loop and self.loop.is_running() and telegram.api_id and telegram.api_hash:
+            future = asyncio.run_coroutine_threadsafe(
+                self.session_login.identify_sessions(telegram.api_id, telegram.api_hash), self.loop
+            )
+            try:
+                future.result(timeout=8.0)
+            except TimeoutError:
+                future.cancel()
+            except Exception:
+                logger.debug("Could not identify saved Telegram sessions", exc_info=True)
         state = self.session_login.state()
         state["in_use"] = self._sessions_in_use()
         state["api_ready"] = bool(self.config.telegram.api_id and self.config.telegram.api_hash)
@@ -599,6 +613,10 @@ class TelegramBotApplication:
             logger.warning("用户会话登录失败: %s", detail)
             return {"ok": False, "error": detail[:300]}
         result = dict(result) if isinstance(result, dict) else {"ok": True, "detail": result}
+        if result.get("stage") == "done" and result.get("session_name") == self.config.magnet_import.monitor_session_name:
+            importer = self.modules.get("magnet_import")
+            if importer is not None and self.config.magnet_import.monitor_account == "personal":
+                self._schedule_coro(importer.refresh_personal_monitor(force=True), "magnet-import:session-login")
         result.update({k: v for k, v in self.session_login_state().items() if k in ("sessions", "pending")})
         return result
 
@@ -622,6 +640,9 @@ class TelegramBotApplication:
         except Exception as exc:  # noqa: BLE001
             self.telegram.last_error = f"按新凭证重连失败：{exc}"
             logger.exception("按新凭证重启 Telegram 适配器失败")
+        importer = self.modules.get("magnet_import")
+        if importer is not None:
+            await importer.refresh_personal_monitor(force=True)
 
     def run_module_action(
         self,
@@ -709,6 +730,8 @@ class TelegramBotApplication:
             if self.loop and self.service_state == "running":
                 action = module.start if enabled else module.stop
                 self._schedule_coro(action(), f"module:{module_id}:{'start' if enabled else 'stop'}")
+        elif module_id == "magnet_import" and self.loop and self.service_state == "running" and module.card.enabled:
+            self._schedule_coro(module.refresh_personal_monitor(), "magnet-import:settings")
         logger.info("Module updated: %s", module_id)
         return module.card.public_dict()
 

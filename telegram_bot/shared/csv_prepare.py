@@ -32,6 +32,7 @@ logger = logging.getLogger(__name__)
 
 # lookup(code, ed2k, source_site) -> 命中返回记录（任意真值），未命中返回 None
 Lookup = Callable[..., Any]
+LookupKey = tuple[str, str, str]
 
 _LINK = re.compile(r"(?:ed2k://|magnet:\?)[^\s\"',]+", re.I)
 _TOKEN = re.compile(r"\S+")
@@ -60,8 +61,9 @@ class PrepareResult:
         parts = [f"rows={self.rows}/{self.total}", f"normalized={self.normalized}"]
         if self.checked:
             parts.append(f"existing={self.existing}")
+        if self.checked or self.duplicated:
             parts.append(f"in_file_dupes={self.duplicated}")
-        elif self.skipped_reason:
+        if self.skipped_reason:
             parts.append(f"precheck={self.skipped_reason}")
         return " ".join(parts)
 
@@ -108,10 +110,17 @@ def _open_text(path: Path) -> Any:
         return path.open("r", encoding="gb18030", newline="")
 
 
+def _lookup_key(row: dict[str, Any], fingerprint: str, default_site: str) -> LookupKey:
+    code = str(row.get("code") or "").strip().upper()
+    site = str(row.get("source_site") or "").strip() or default_site
+    return code, fingerprint, site
+
+
 def prepare_csv(
     path: Path,
     *,
     lookup: Lookup | None = None,
+    prime_sites: Callable[[list[str]], set[str]] | None = None,
     source_site: str = "",
     tmp_dir: Path | None = None,
     workers: int = 8,
@@ -119,8 +128,7 @@ def prepare_csv(
 ) -> PrepareResult:
     """整理 `path` 指向的 CSV，返回要上传的文件与统计；不会修改原文件。
 
-    两遍扫描：第一遍只算「番号 + 指纹」并登记要预检的键，第二遍带着预检结果写新文件。
-    这样几千行也能并发查询（`workers`），不必边读边等接口。
+    第一遍扫描统计需要补哈希、去重或预检的行。只有内容需要修改时才重读并写新文件。
     """
     path = Path(path)
     result = PrepareResult(path=path)
@@ -142,93 +150,89 @@ def prepare_csv(
             result.skipped_reason = "没有 magnets 列"
             return result
 
-        # 第一遍：登记文件内的键与需要预检的键（保持出现顺序）
-        keys: list[tuple[str, str]] = []
-        seen_keys: set[tuple[str, str]] = set()
-        to_check: dict[tuple[str, str], tuple[str, str]] = {}
+        seen_keys: set[LookupKey] = set()
+        to_check: dict[LookupKey, str] = {}
         for row in reader:
             result.total += 1
             link = first_link(row.get("magnets"))
             fingerprint = magnet_fingerprint(link) if link else ""
-            key = (str(row.get("code") or "").strip().upper(), fingerprint)
-            keys.append(key)
-            if not (fingerprint and key[0]):
+            if not fingerprint:
+                result.invalid += 1
+                continue
+            if not str(row.get("magnet_hash") or "").strip():
+                result.normalized += 1
+            key = _lookup_key(row, fingerprint, source_site)
+            if not key[0]:
                 continue
             if key in seen_keys:
+                result.duplicated += 1
                 continue
             seen_keys.add(key)
-            if lookup is not None and key not in to_check:
-                site = str(row.get("source_site") or "").strip() or source_site
-                to_check[key] = (link, site)
+            if lookup is not None:
+                to_check[key] = link
 
-        # 第二遍的写入顺序与第一遍一致，这里再走一遍文件
-        checks = _run_lookups(to_check, result, lookup=lookup, workers=workers, progress=progress)
-
-        handle_out, tmp_path = tempfile.mkstemp(
-            prefix="prepared-", suffix=".csv", dir=str(tmp_dir or path.parent)
-        )
-
-        with _open_text(path) as handle_again, open(handle_out, "w", encoding="utf-8", newline="") as out:
-            writer = csv.DictWriter(out, fieldnames=fields, extrasaction="ignore")
-            writer.writeheader()
-            seen: set[tuple[str, str]] = set()
-            for row in csv.DictReader(handle_again):
-                link = first_link(row.get("magnets"))
-                fingerprint = magnet_fingerprint(link) if link else ""
-                if fingerprint and not str(row.get("magnet_hash") or "").strip():
-                    # 只补空哈希：momo 的 magnet_hash 有数字 ID / 帖子 slug / 文件哈希三种风格，
-                    # 官方数据（如 1080xin 的 4K超清）存的就是资源 slug，改写它会和白名单里
-                    # (magnet_hash, source_site) 的唯一索引打架，导致同一磁力无法进第二个板块。
-                    row["magnet_hash"] = fingerprint
-                    result.normalized += 1
-                keep = True
-                if not fingerprint:
-                    # 没有可解析的磁链：照旧上传，但单独计数，回复里能看到「坏行」
-                    result.invalid += 1
-                key = (str(row.get("code") or "").strip().upper(), fingerprint)
-                if fingerprint and key[0]:
-                    if key in seen:
-                        keep = False
-                        result.duplicated += 1
-                    else:
-                        seen.add(key)
-                        if checks.get(key):
-                            keep = False
-                            result.existing += 1
-                            if key[0] not in result.existing_codes and len(result.existing_codes) < 20:
-                                result.existing_codes.append(key[0])
-                if keep:
-                    result.rows += 1
-                    writer.writerow(row)
-
-        result.checked = bool(seen_keys) and result.skipped_reason != "预检失败"
+    seen_keys.clear()
+    if prime_sites is not None and to_check:
+        sites = list(dict.fromkeys(key[2] for key in to_check if key[2]))
+        indexed_sites = prime_sites(sites) if sites else set()
+        to_check = {key: link for key, link in to_check.items() if key[2] in indexed_sites}
+    checks = _run_lookups(to_check, result, lookup=lookup, workers=workers, progress=progress)
+    existing = {key for key, found in checks.items() if found}
+    result.checked = bool(checks)
+    result.existing = len(existing)
+    result.rows = result.total - result.duplicated - result.existing
+    for key in to_check:
+        if key in existing and key[0] not in result.existing_codes:
+            result.existing_codes.append(key[0])
+            if len(result.existing_codes) == 20:
+                break
 
     if not (result.normalized or result.duplicated or result.existing):
-        # 一个字都没改：直接用原文件，别让 momo 吃一份多余的拷贝
-        Path(tmp_path).unlink(missing_ok=True)
         return result
 
-    result.path = Path(tmp_path)
+    out = tempfile.NamedTemporaryFile(
+        mode="w", encoding="utf-8", newline="", prefix="prepared-", suffix=".csv",
+        dir=tmp_dir or path.parent, delete=False,
+    )
+    output = Path(out.name)
+    try:
+        with out, _open_text(path) as handle:
+            writer = csv.DictWriter(out, fieldnames=fields, extrasaction="ignore")
+            writer.writeheader()
+            for row in csv.DictReader(handle):
+                link = first_link(row.get("magnets"))
+                fingerprint = magnet_fingerprint(link) if link else ""
+                key = _lookup_key(row, fingerprint, source_site)
+                if fingerprint and key[0]:
+                    if key in existing or key in seen_keys:
+                        continue
+                    seen_keys.add(key)
+                if fingerprint and not str(row.get("magnet_hash") or "").strip():
+                    row["magnet_hash"] = fingerprint
+                writer.writerow(row)
+    except Exception:
+        output.unlink(missing_ok=True)
+        raise
+    result.path = output
     return result
 
 
 def _run_lookups(
-    to_check: dict[tuple[str, str], tuple[str, str]],
+    to_check: dict[LookupKey, str],
     result: PrepareResult,
     *,
     lookup: Lookup | None,
     workers: int,
     progress: Callable[[int, int], None] | None = None,
-) -> dict[tuple[str, str], bool]:
+) -> dict[LookupKey, bool]:
     """并发执行预检；任一查询报错就整体放弃预检（结果交回 momo 自己判重）。"""
     if lookup is None or not to_check:
         return {}
 
-    def check(key: tuple[str, str], link: str, site: str) -> bool:
-        return bool(lookup(key[0], link, site))
+    def check(key: LookupKey, link: str) -> bool:
+        return bool(lookup(key[0], link, key[2]))
 
     total = len(to_check)
-    items = list(to_check.items())
     done = 0
     if progress is not None:
         _safe_progress(progress, 0, total)
@@ -237,10 +241,10 @@ def _run_lookups(
         if workers > 1 and total > 1:
             with ThreadPoolExecutor(max_workers=max(1, min(workers, total))) as pool:
                 futures = {
-                    pool.submit(check, key, link, site): key
-                    for key, (link, site) in items
+                    pool.submit(check, key, link): key
+                    for key, link in to_check.items()
                 }
-                checks: dict[tuple[str, str], bool] = {}
+                checks: dict[LookupKey, bool] = {}
                 for future in as_completed(futures):
                     checks[futures[future]] = bool(future.result())
                     done += 1
@@ -248,8 +252,8 @@ def _run_lookups(
                         _safe_progress(progress, done, total)
         else:
             checks = {}
-            for key, (link, site) in items:
-                checks[key] = check(key, link, site)
+            for key, link in to_check.items():
+                checks[key] = check(key, link)
                 done += 1
                 if progress is not None and (done % 25 == 0 or done == total):
                     _safe_progress(progress, done, total)

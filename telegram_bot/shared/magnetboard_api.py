@@ -229,11 +229,7 @@ def _find_in_rows(rows: Any, *, source_site: str, wanted: str) -> dict[str, Any]
 
 
 class ExistingLookup:
-    """一次登录、多线程复用的预检查询器。
-
-    逐行调用 `find_existing_sync` 时每行都要重新登录 momo，几千行的 CSV 会跑成几十分钟；
-    这里共享一个 `httpx.Client`（线程安全）和登录头，并发查询把它压回分钟级。
-    """
+    """一次登录，按来源构建导入预检索引，逐行比对时只查内存。"""
 
     def __init__(
         self,
@@ -271,7 +267,7 @@ class ExistingLookup:
 
                 client = netproxy.client_for(
                     self._base,
-                    timeout=httpx.Timeout(self._timeout, connect=10.0),
+                    timeout=httpx.Timeout(self._timeout, connect=min(10.0, self._timeout)),
                     follow_redirects=False,
                 )
                 try:
@@ -288,28 +284,42 @@ class ExistingLookup:
         if client is not None:
             client.close()
 
-    def prime(self, source_site: str = "", *, page_size: int = 100, max_pages: int = 500) -> int:
-        """把某个来源的全部记录一次性拉下来建索引（番号 → 指纹集合）。
-
-        momo 单条查询约 0.9 秒且并发收益有限（实测 8 线程只到 2 行/秒），几千行的表逐条查
-        要几十分钟；这里按 `source_site` 分页把整表取回（接口 page_size 上限 100），本地比对。
-        """
+    def prime(
+        self,
+        source_site: str = "",
+        *,
+        page_size: int = 100,
+        max_pages: int = 500,
+        max_records: int | None = None,
+        deadline: float | None = None,
+    ) -> int | None:
+        """分页建立完整的来源索引。总数未知或超出预检预算时返回 None。"""
         site = source_site or self._source_site
         self.open()
         index: dict[str, set[str]] = {}
-        page = 1
         total = 0
-        while page <= max_pages:
+        for page in range(1, max_pages + 1):
+            timeout = self._timeout if deadline is None else min(self._timeout, deadline - time.monotonic())
+            if timeout <= 0:
+                return None
             response = self._client.get(
                 f"{self._base}/api/magnets",
                 headers=self._headers,
                 params={"source_site": site, "page": page, "page_size": page_size},
+                timeout=timeout,
             )
             payload = _json_or_empty(response)
             if response.status_code >= 400 or payload.get("success") is False:
                 raise MagnetBoardError(f"momo 查询失败（{response.status_code}）：{_error_text(payload, response)}")
             block = payload.get("data")
             rows = block.get("data") if isinstance(block, dict) else block
+            if max_records is not None:
+                try:
+                    records = int(block.get("total")) if isinstance(block, dict) else -1
+                except (TypeError, ValueError):
+                    return None
+                if not isinstance(rows, list) or not 0 <= records <= max_records:
+                    return None
             rows = rows or []
             for item in rows:
                 if not isinstance(item, dict):
@@ -339,34 +349,11 @@ class ExistingLookup:
                 total_pages = None
             if not rows or (total_pages is not None and page >= total_pages):
                 break
-            page += 1
+        else:
+            return None
         self._indexes[site] = index
         logger.info("momo precheck index primed: site=%s rows=%d codes=%d", site, total, len(index))
         return total
-
-    def site_total(self, source_site: str = "") -> int | None:
-        """轻量查询某来源的总记录数（1 次请求）。
-
-        调用方据此决定「值不值得整表建索引」：小站（几百到几千）建索引、本地精确预检；
-        大站（上万级）建索引太慢也不现实，直接跳过客户端预检，交 momo 导入任务判重。
-        """
-        site = source_site or self._source_site
-        self.open()
-        response = self._client.get(
-            f"{self._base}/api/magnets",
-            headers=self._headers,
-            params={"source_site": site, "page": 1, "page_size": 1},
-        )
-        payload = _json_or_empty(response)
-        if response.status_code >= 400 or payload.get("success") is False:
-            raise MagnetBoardError(f"momo 查询失败（{response.status_code}）：{_error_text(payload, response)}")
-        block = payload.get("data")
-        if isinstance(block, dict):
-            try:
-                return int(block.get("total"))
-            except (TypeError, ValueError):
-                return None
-        return None
 
     def find(self, code: str, ed2k: str, source_site: str = "") -> dict[str, Any] | None:
         wanted = magnet_fingerprint(ed2k)

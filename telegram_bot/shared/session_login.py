@@ -1,7 +1,7 @@
 """面板内登录 Telegram 用户会话（采集/签到用的个人账号）。
 
-只做三件事：发验证码 → 提交验证码（必要时提交两步验证密码）→ 写好 session 文件。
-不在这里做任何业务逻辑；调用方（app.py）负责把协程丢到主事件循环上跑。
+负责保存 Telegram 登录会话和核对已保存会话的账号类型。
+调用方负责把异步操作调度到主事件循环。
 """
 
 from __future__ import annotations
@@ -12,10 +12,15 @@ import re
 import threading
 import time
 import uuid
+from collections.abc import Iterator
+from dataclasses import dataclass
+from os import stat_result
 
-from telegram_bot.shared import netproxy
 from pathlib import Path
 from typing import Any
+
+from telegram_bot.shared import netproxy
+from telegram_bot.telegram.client import probe_session_account_type
 
 logger = logging.getLogger(__name__)
 
@@ -71,6 +76,13 @@ def mask_phone(phone: str) -> str:
     return f"{phone[:4]}****{phone[-2:]}"
 
 
+@dataclass(frozen=True)
+class _SessionIdentity:
+    file_key: tuple[int, int]
+    account_type: str
+    expires_at: float
+
+
 class SessionLoginManager:
     """内存里维护若干条「登录中」的会话，成功后落盘为 <sessions_dir>/<name>.session。"""
 
@@ -79,13 +91,12 @@ class SessionLoginManager:
         self.ticket_ttl = ticket_ttl
         self._tickets: dict[str, dict[str, Any]] = {}
         self._lock = threading.Lock()
+        self._identity_lock = asyncio.Lock()
+        self._identities: dict[str, _SessionIdentity] = {}
         self._loop: asyncio.AbstractEventLoop | None = None
 
     # ------------------------------------------------------------------ 视图
-    def sessions(self) -> list[dict[str, Any]]:
-        rows: list[dict[str, Any]] = []
-        if not self.sessions_dir.exists():
-            return rows
+    def _session_files(self) -> Iterator[tuple[Path, stat_result]]:
         for path in sorted(self.sessions_dir.glob("*.session")):
             if "." in path.stem:
                 # 登录中的临时文件 <name>.<ticket>.session，还不算已登录会话
@@ -94,11 +105,43 @@ class SessionLoginManager:
                 stat = path.stat()
             except OSError:
                 continue
+            yield path, stat
+
+    def _cached_account_type(self, path: Path, stat: stat_result) -> str | None:
+        with self._lock:
+            saved = self._identities.get(path.name)
+        if saved and saved.file_key == (stat.st_dev, stat.st_ino) and saved.expires_at > time.monotonic():
+            return saved.account_type
+        return None
+
+    def _remember_account_type(self, path: Path, stat: stat_result, account_type: str) -> None:
+        expiry = time.monotonic() + (30 if account_type == "unknown" else 600)
+        with self._lock:
+            self._identities[path.name] = _SessionIdentity((stat.st_dev, stat.st_ino), account_type, expiry)
+
+    async def identify_sessions(self, api_id: int, api_hash: str) -> None:
+        async with self._identity_lock:
+            concurrency = asyncio.Semaphore(4)
+
+            async def check(path: Path, stat: stat_result) -> None:
+                async with concurrency:
+                    account_type = await probe_session_account_type(path, api_id, api_hash)
+                    self._remember_account_type(path, stat, account_type)
+
+            await asyncio.gather(*(
+                check(path, stat) for path, stat in self._session_files()
+                if self._cached_account_type(path, stat) is None
+            ))
+
+    def sessions(self) -> list[dict[str, Any]]:
+        rows: list[dict[str, Any]] = []
+        for path, stat in self._session_files():
             rows.append(
                 {
                     "name": path.stem,
                     "size": stat.st_size,
                     "modified": time.strftime("%Y-%m-%d %H:%M", time.localtime(stat.st_mtime)),
+                    "account_type": self._cached_account_type(path, stat) or "unknown",
                 }
             )
         return rows
@@ -181,7 +224,7 @@ class SessionLoginManager:
                 entry["detail"] = "这个账号开了两步验证，请输入两步验证密码。"
             return {"ok": False, "ticket": ticket, "stage": "password_needed", "detail": entry["detail"]}
         me = await self._finish(entry)
-        return {"ok": True, "ticket": ticket, "stage": "done", "detail": f"已登录：{me}"}
+        return {"ok": True, "ticket": ticket, "stage": "done", "session_name": entry["session_name"], "detail": f"已登录：{me}"}
 
     async def check_password(self, *, ticket: str, password: str) -> dict[str, Any]:
         self._loop = asyncio.get_running_loop()
@@ -191,7 +234,7 @@ class SessionLoginManager:
             raise ValueError("请填写两步验证密码")
         await entry["client"].sign_in(password=value)
         me = await self._finish(entry)
-        return {"ok": True, "ticket": ticket, "stage": "done", "detail": f"已登录：{me}"}
+        return {"ok": True, "ticket": ticket, "stage": "done", "session_name": entry["session_name"], "detail": f"已登录：{me}"}
 
     async def cancel(self, *, ticket: str) -> dict[str, Any]:
         with self._lock:
@@ -213,9 +256,12 @@ class SessionLoginManager:
     # ------------------------------------------------------------------ 内部
     async def _finish(self, entry: dict[str, Any]) -> str:
         client = entry["client"]
+        account_type = None
         try:
             try:
                 me = await client.get_me()
+                if me is not None:
+                    account_type = "bot" if me.bot else "personal"
                 label = f"@{me.username}" if getattr(me, "username", None) else f"{getattr(me, 'first_name', '') or '账号'} ({me.id})"
                 if getattr(me, "username", None):
                     label += f" ({me.id})"
@@ -234,6 +280,8 @@ class SessionLoginManager:
                 except OSError:
                     logger.exception("会话文件改名失败: %s -> %s", tmp_path, final_path)
                     raise
+                if account_type is not None:
+                    self._remember_account_type(final_path, final_path.stat(), account_type)
             logger.info("用户会话登录完成：session=%s %s", entry["session_name"], label)
             return label
         finally:

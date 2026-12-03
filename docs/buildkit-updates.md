@@ -19,6 +19,12 @@ Keep pull_policy: never on this NAS; the image is built locally and only then pu
 Preserve all existing bind mounts and environment settings.
 Verify container health, /login and authenticated admin functionality after deployment.
 
+## 2026.12.03.2
+
+- 将群聊 CSV 导入、LTX 频道采集、MOMO CSV 定时群发和最近导入活动统一到磁力数据导入页面，支持拖拽排序和查看导入历史。
+- 群聊 CSV 支持选择 Bot 或已登录的个人账号监听。系统设置显示会话的账号类型，个人会话下拉框仅显示已确认的个人账号。
+- 自动和手动导入通知可统一发到 Bot 私聊，默认使用唯一的手动指令用户 ID，也可填写自定义 ID。
+
 ## 2026.12.03.1
 
 - 修复 CSV 导入（magnet_import）在某些来源下极慢的问题：d25c5fb 起预检索引按来源分区，但调用方仍写死 `source_site="ltx"`、`prime()` 不传参 → 只给 ltx 建索引；非 ltx 来源（如 agaghhh，全库 16 万条）的每一行都退回 momo 单条查询，服务端限速约 2 行/秒，几百行就要跑几十分钟。

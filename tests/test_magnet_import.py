@@ -1,13 +1,19 @@
 from __future__ import annotations
 
 import asyncio
+import csv
+import io
 import json
 from pathlib import Path
 from types import SimpleNamespace
 
-from telegram_bot.config import AppConfig, MagnetImportConfig, magnet_import_config_from_dict
+import httpx
+import pytest
+
+from telegram_bot.config import AppConfig, MagnetImportConfig, TelegramConfig, magnet_import_config_from_dict
 from telegram_bot.modules.base import ModuleCard
 from telegram_bot.modules.magnet_import import MagnetImportModule
+from telegram_bot.shared import magnetboard_api
 from telegram_bot.shared.telegram_download import download_document_resumable
 
 CHAT_ID = -1000000000002
@@ -165,11 +171,48 @@ def test_state_survives_restart(tmp_path: Path) -> None:
     assert importer.calls == []
 
 
-def test_auto_import_can_send_success_to_private_chat(tmp_path: Path) -> None:
+def test_history_migration_clear_and_dedup_reset_are_independent(tmp_path):
+    state_path = tmp_path / "runtime/data/magnet_import_state.json"
+    state_path.parent.mkdir(parents=True, exist_ok=True)
+    legacy = {"file": make_message().file.name, "at": "2026-12-02 14:58:00", "status": "imported"}
+    state_path.write_text(json.dumps({"processed": {f"{CHAT_ID}:7": legacy}}), encoding="utf-8")
+
+    importer = FakeImporter()
+    module = make_module(tmp_path, importer)
+    assert module.import_history() == [legacy]
+    module.update_import_history("clear")
+    module = make_module(tmp_path, importer)
+    assert module.import_history() == []
+    asyncio.run(_dispatch(module, make_message(), FakeClient()))
+    assert importer.calls == []
+
+    module.update_import_history("reset-dedup")
+    asyncio.run(_dispatch(module, make_message(), FakeClient()))
+    assert len(importer.calls) == 1
+    row, = module.import_history()
+    assert row["sender_username"] == "example_sender"
+    assert row["source"] == "automatic"
+    assert row["counts"]["imported"] == 10
+    assert module.card.metrics["last_result"] == {field: row[field] for field in ("at", "file", "status")}
+    module._set_last("next.csv", "importing", "读取中")
+    assert module.card.metrics["last_result"]["file"] == row["file"]
+    module.update_import_history("reset-dedup")
+    assert make_module(tmp_path).import_history() == [row]
+
+
+def test_legacy_private_recipient_is_migrated_and_switch_controls_delivery(tmp_path: Path) -> None:
+    config_path = tmp_path / "config.json"
+    config_path.write_text(json.dumps({"magnet_import": {"auto_reply_private_chat_id": " 123456789 "}}))
+    config = AppConfig.load(config_path)
+    assert config.magnet_import.private_replies is True
+    assert config.magnet_import.private_reply_recipient == "custom"
+    assert config.magnet_import.private_reply_recipient_id == 123456789
+
     module = make_module(tmp_path)
     client = FakeClient()
     module.update_config({"auto_reply_private_chat_id": " 123456789 "})
-    assert module.card.config["auto_reply_private_chat_id"] == "123456789"
+    assert module.card.config["private_reply_chat_id"] == "123456789"
+    assert module.card.config["private_replies"] is True
 
     result = asyncio.run(_dispatch(module, make_message(), client))
 
@@ -179,10 +222,46 @@ def test_auto_import_can_send_success_to_private_chat(tmp_path: Path) -> None:
     assert client.sent[0]["reply_to"] is None
     assert client.sent[0]["text"].startswith("✅ 已自动导入")
 
-    module.update_config({"auto_reply_private_chat_id": ""})
+    module.update_config({"private_replies": False})
     asyncio.run(_dispatch(module, make_message(message_id=8), client))
     assert client.sent[-1]["chat_id"] == CHAT_ID
     assert client.sent[-1]["reply_to"] == 8
+    assert module.config.private_reply_recipient_id == 123456789
+    config.magnet_import = module.config
+    config.save(config_path)
+    saved = AppConfig.load(config_path).magnet_import
+    assert saved.private_replies is False
+    assert saved.private_reply_recipient_id == 123456789
+
+
+def test_private_replies_use_the_single_manual_owner_if_no_recipient_is_set():
+    config = magnet_import_config_from_dict({"private_replies": True, "manual_owner_ids": [123]})
+    assert config.private_reply_recipient == "manual_owner"
+    assert config.private_reply_recipient_id == 123
+    with pytest.raises(ValueError, match="手动指令用户 ID"):
+        magnet_import_config_from_dict({"private_replies": True, "manual_owner_ids": [123, 456]})
+
+
+def test_switching_private_recipient_keeps_the_saved_custom_id(tmp_path):
+    config_path = tmp_path / "config.json"
+    config_path.write_text(json.dumps({
+        "magnet_import": {"private_replies": True, "private_reply_chat_id": "456", "manual_owner_ids": [123]},
+    }))
+    saved = AppConfig.load(config_path).magnet_import
+    assert saved.private_reply_recipient == "custom"
+    assert saved.private_reply_recipient_id == 456
+
+    module = make_module(tmp_path, private_replies=True)
+    module.update_config({"private_reply_recipient": "custom", "private_reply_chat_id": "456"})
+    client = FakeClient()
+    asyncio.run(_dispatch(module, make_message(), client))
+    module.update_config({"private_reply_recipient": "manual_owner"})
+    asyncio.run(_dispatch(module, make_message(message_id=8), client))
+
+    assert [reply["chat_id"] for reply in client.sent] == [456, 123]
+    assert module.config.private_reply_chat_id == "456"
+    with pytest.raises(ValueError, match="自定义接收人"):
+        module.update_config({"private_reply_recipient": "custom", "private_reply_chat_id": ""})
 
 
 def test_ignores_unmatched_messages(tmp_path: Path) -> None:
@@ -436,6 +515,33 @@ def test_manual_failed_import_replies_and_allows_retry(tmp_path):
     importer.error = None
     asyncio.run(_dispatch(module, cmd, client))
     assert len(importer.calls) == 2
+    assert [(row["source"], row["status"]) for row in module.import_history()] == [
+        ("manual", "imported"), ("manual", "failed")
+    ]
+
+
+@pytest.mark.parametrize("manual", [False, True])
+def test_failed_import_sends_notice_only_to_private_chat(tmp_path, manual):
+    importer = FakeImporter(RuntimeError("momo offline"))
+    module = make_module(tmp_path, importer, manual_only=manual, private_replies=True)
+    client = ManualClient()
+    message = make_message()
+    asyncio.run(_dispatch(module, make_command(message) if manual else message, client))
+
+    assert client.sent == [{"chat_id": 123, "reply_to": None, "text": module.config.reply_failed_text}]
+
+
+def test_private_reply_delivery_failure_does_not_fall_back_to_group(tmp_path):
+    module = make_module(tmp_path, private_replies=True)
+
+    class UnreachablePrivateChat(FakeClient):
+        async def send_message(self, chat_id, text, **kwargs):
+            await super().send_message(chat_id, text, **kwargs)
+            raise ValueError("private chat unavailable")
+
+    client = UnreachablePrivateChat()
+    asyncio.run(_dispatch(module, make_message(), client))
+    assert [(reply["chat_id"], reply["reply_to"]) for reply in client.sent] == [(123, None)]
 
 
 def test_render_reply_only_replaces_known_placeholders():
@@ -467,7 +573,7 @@ def test_config_parses_commands_and_reply_texts():
     # 空列表/空文案回落默认，避免后台误清空后无法触发或不回复
     assert custom.manual_mention_commands == ["导入", "/import"]
     assert custom.reply_denied_text == MagnetImportConfig().reply_denied_text
-    assert custom.reply_failed_text == "失败了：{file}"
+    assert custom.reply_failed_text == MagnetImportConfig.reply_failed_text
 
 
 def test_manual_command_variants_are_accepted(tmp_path):
@@ -492,9 +598,6 @@ def test_custom_commands_and_reply_texts_take_effect(tmp_path):
         sender_ids=["123"],
         sender_usernames=[],
         silent_denied=False,
-        reply_denied_text="你不能导入",
-        reply_need_reply_text="先回复文件，再发 {command}",
-        reply_not_csv_text="这不是 CSV",
         manual_success_text="搞定 {file}：新增 {imported} 更新 {updated} 跳过 {skipped}",
     )
     client = ManualClient()
@@ -508,14 +611,13 @@ def test_custom_commands_and_reply_texts_take_effect(tmp_path):
     assert len(importer.calls) == 1
     assert client.sent[-1]["text"] == "搞定 x1080x_all_2026-10-09.csv：新增 10 更新 1 跳过 2"
 
-    # 自定义使用提示里的 {command} 会替换成实际指令
+    # 默认提示里的 {command} 会替换成实际指令
     asyncio.run(_dispatch(module, make_command(text="入库"), client))
-    assert client.sent[-1]["text"] == "先回复文件，再发 入库"
+    assert client.sent[-1]["text"] == "请回复一条 CSV 文件消息，再发送 入库。"
 
-    # 自定义拒绝文案
     denied = make_command(make_message(), text="入库", sender_id=999)
     asyncio.run(_dispatch(module, denied, client))
-    assert client.sent[-1]["text"] == "你不能导入"
+    assert client.sent[-1]["text"] == MagnetImportConfig.reply_denied_text
 
 
 def test_oversized_reply_uses_size_placeholders(tmp_path):
@@ -523,11 +625,10 @@ def test_oversized_reply_uses_size_placeholders(tmp_path):
         tmp_path,
         manual_only=True,
         max_file_size_mb=1,
-        reply_oversized_text="{file} 太大：{size} 超过 {max_size}MB",
     )
     client = ManualClient()
     asyncio.run(_dispatch(module, make_command(make_message(size=2 * 1024 * 1024)), client))
-    assert client.sent[-1]["text"] == "x1080x_all_2026-10-09.csv 太大：2.0 MB 超过 1MB"
+    assert client.sent[-1]["text"] == "文件超过 1 MB，无法导入。"
 
 
 PRECHECK_CSV = (
@@ -552,6 +653,46 @@ def test_precheck_drops_rows_already_in_momo(tmp_path):
     assert "ABP-975" not in uploaded
     # 占位哈希 ltx-2085 之外的这行也换成了 32 位文件哈希
     assert "fedcba9876543210fedcba9876543210" in uploaded
+
+
+@pytest.mark.parametrize("total_response", [165_000, None, 503])
+def test_precheck_skips_unbounded_sites_and_keeps_other_sources(tmp_path, monkeypatch, total_response):
+    magnet = "ed2k://|file|a.mp4|1|0123456789ABCDEF0123456789ABCDEF|/"
+    content = (
+        "code,magnets,magnet_hash,source_site\n"
+        f"TEST-123,{magnet},ltx-post,ltx\n"
+        f"TEST-123,{magnet},other-post,agaghhh\n"
+    ).encode()
+    requests = []
+
+    def handle(request):
+        if request.url.path == "/api/auth/login":
+            return httpx.Response(200, json={"success": True})
+        assert request.url.path == "/api/magnets"
+        site = request.url.params["source_site"]
+        requests.append((site, request.url.params["page"]))
+        assert "q" not in request.url.params
+        if site == "ltx":
+            return httpx.Response(200, json={"data": {"total": 1, "total_pages": 1, "data": [
+                {"code": "TEST-123", "source_site": site, "magnets": [magnet]},
+            ]}})
+        if total_response == 503:
+            return httpx.Response(503, json={"detail": "unavailable"})
+        return httpx.Response(200, json={"data": {"total": total_response, "data": []}})
+
+    def client_for(*args, **kwargs):
+        return httpx.Client(transport=httpx.MockTransport(handle), **kwargs)
+
+    monkeypatch.setattr(magnetboard_api.netproxy, "client_for", client_for)
+    importer = FakeImporter()
+    module = make_module(tmp_path, importer)
+    data = FakeClient(content=content)
+    asyncio.run(_dispatch(module, make_message(size=len(content)), data))
+
+    assert requests == [("ltx", "1"), ("agaghhh", "1")]
+    uploaded = importer.calls[0]["content"].decode()
+    rows = list(csv.DictReader(io.StringIO(uploaded)))
+    assert [(row["source_site"], row["magnet_hash"]) for row in rows] == [("agaghhh", "other-post")]
 
 
 def test_all_rows_known_skips_upload_and_reports_existing(tmp_path):
@@ -598,17 +739,19 @@ def test_precheck_error_does_not_block_import(tmp_path):
     assert b"IPX-001" in importer.calls[0]["content"]
 
 
-def test_manual_command_still_works_in_auto_mode(tmp_path):
+def test_manual_command_still_works_in_auto_mode_and_replies_privately(tmp_path):
     """自动模式下，回复 CSV 发 /导入 仍然要能手动触发（手动模式在任何情况下都生效）。"""
     importer = FakeImporter()
-    module = make_module(tmp_path, importer, manual_only=False,
-                         sender_ids=["123"], sender_usernames=[], auto_reply_private_chat_id="123456789")
+    module = make_module(
+        tmp_path, importer, manual_only=False, sender_ids=["123"], sender_usernames=[],
+        private_replies=True, private_reply_recipient="custom", private_reply_chat_id="123456789",
+    )
     client = ManualClient()
     command = make_command(make_message())
     asyncio.run(_dispatch(module, command, client))
     assert len(importer.calls) == 1
-    assert client.sent[-1]["chat_id"] == CHAT_ID
-    assert client.sent[-1]["reply_to"] == command.id
+    assert client.sent[-1]["chat_id"] == 123456789
+    assert client.sent[-1]["reply_to"] is None
 
 
 def test_auto_mode_ignores_plain_upload_from_unauthorized_sender(tmp_path):
@@ -627,4 +770,65 @@ def test_auto_mode_imports_plain_upload_from_authorized_sender(tmp_path):
                          sender_ids=["123"], sender_usernames=[])
     asyncio.run(_dispatch(module, make_message(), FakeClient()))
     assert len(importer.calls) == 1
+
+
+def test_personal_monitor_uses_personal_download_and_bot_reply(tmp_path, monkeypatch):
+    from telegram_bot.modules import magnet_import
+
+    listeners = []
+
+    class FakeListener:
+        def __init__(self, config, root, callback, *, existing_user_session):
+            assert existing_user_session and not config.bot_token
+            self.config = config
+            self.callback = callback
+            self.client = ManualClient()
+            self.connected = False
+            self.last_error = ""
+            listeners.append(self)
+
+        async def start(self):
+            self.connected = True
+
+        async def stop(self):
+            self.connected = False
+
+    monkeypatch.setattr(magnet_import, "TelegramAdapter", FakeListener)
+    importer = FakeImporter()
+    module = make_module(tmp_path, importer, monitor_account="personal", monitor_session_name="csv_user")
+    bot = FakeClient()
+    module.set_telegram_adapter(SimpleNamespace(
+        client=bot, connected=True, username="test_import_bot",
+        config=TelegramConfig(enabled=True, api_id=1, api_hash="test", bot_token="123:test"),
+    ))
+
+    async def run():
+        await module.start()
+        listener, = listeners
+        assert listener.config.monitored_groups == [str(CHAT_ID)]
+        assert listener.config.session_name == "csv_user"
+        assert (await _dispatch(module, make_message(), bot)).status == "ignored"
+        msg = make_message()
+        await listener.callback(SimpleNamespace(message=msg, chat_id=CHAT_ID, client=listener.client))
+        await module.wait_idle()
+        assert len(importer.calls) == 1
+        assert listener.client.offsets == [0]
+        assert listener.client.sent == []
+        assert bot.sent[0]["chat_id"] == CHAT_ID and bot.sent[0]["reply_to"] is None
+
+        command = make_command(make_message(message_id=8), text="/import@test_import_bot")
+        await listener.callback(SimpleNamespace(message=command, chat_id=CHAT_ID, client=listener.client))
+        await module.wait_idle()
+        assert len(importer.calls) == 2 and len(bot.sent) == 2
+
+        module.update_config({"monitor_account": "bot"})
+        await module.refresh_personal_monitor()
+        assert not listener.connected
+        msg = make_message(message_id=9)
+        await listener.callback(SimpleNamespace(message=msg, chat_id=CHAT_ID, client=listener.client))
+        assert (await _dispatch(module, msg, bot)).status == "handled"
+        assert len(importer.calls) == 3 and bot.sent[-1]["reply_to"] == 9
+        await module.stop()
+
+    asyncio.run(run())
 

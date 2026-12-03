@@ -43,6 +43,8 @@ const ICONS = {
   checkin: '<path d="M7 4v4M17 4v4"/><rect x="4" y="6" width="16" height="14" rx="3"/><path d="M8 13l3 3 5-6"/>',
   auto_forward: '<path d="M5 7h8a5 5 0 0 1 5 5v1"/><path d="m15 10 3 3 3-3"/><path d="M19 17H8a3 3 0 0 1-3-3v-1"/><path d="m8 10-3 3 3 3"/>',
   magnet_import: '<path d="M7 4v7a5 5 0 0 0 10 0V4"/><path d="M7 4h3v7a2 2 0 0 0 4 0V4h3"/><path d="M12 17v4"/><path d="m9 19 3 3 3-3"/>',
+  momo_channel: '<circle cx="12" cy="12" r="2"/><path d="M8 8a6 6 0 0 0 0 8m8-8a6 6 0 0 1 0 8M5 5a10 10 0 0 0 0 14M19 5a10 10 0 0 1 0 14"/>',
+  momo_export: '<path d="M12 16V3m-5 5 5-5 5 5M4 15v5a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-5"/>',
   quote: '<path d="M5 5h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H9l-4 4z"/><path d="M8.5 9.5h2v3h-2zM13.5 9.5h2v3h-2z"/>',
   chat_games: '<path d="M7 9h10a4 4 0 0 1 3.8 5.3l-.7 2.1a2.2 2.2 0 0 1-3.7.8L14.8 16H9.2l-1.6 1.2a2.2 2.2 0 0 1-3.7-.8l-.7-2.1A4 4 0 0 1 7 9z"/><path d="M8 12v3M6.5 13.5h3M15.5 12.5h.01M18 14.5h.01"/>',
   aiServices: '<path d="M12 4v4M12 16v4M4 12h4M16 12h4"/><circle cx="12" cy="12" r="4"/><path d="M6.5 6.5 9 9M15 15l2.5 2.5M17.5 6.5 15 9M9 15l-2.5 2.5"/>',
@@ -67,7 +69,6 @@ const viewIconMap = {
   moduleCheckin: "checkin",
   moduleAutoForward: "auto_forward",
   moduleMagnetImport: "magnet_import",
-  moduleMagnetExport: "magnet_import",
   moduleQuote: "quote",
   moduleChatGames: "chat_games",
   aiServices: "aiServices",
@@ -92,8 +93,7 @@ const titles = {
   moduleWordCloud: ["词云", "当前群热词 · 图片统计"],
   moduleCheckin: ["自动签到", "定时发送 · 群组和 Bot 签到"],
   moduleAutoForward: ["自动转发", "回复转发 · ,re 快速回传"],
-  moduleMagnetImport: ["磁力数据导入(momo专用)", "LTX 频道自动采集 · CSV 手动导入"],
-  moduleMagnetExport: ["MOMO CSV 定时群发", "板块增量导出 · Telegram 群组"],
+  moduleMagnetImport: ["磁力数据导入(momo专用)", "群聊 CSV 导入 · LTX 频道采集 · 定时群发"],
   moduleQuote: ["语录贴纸", "回复消息 · 生成语录贴纸"],
   moduleChatGames: ["聊天小游戏", "幸运词 · Emoji 图谜 · 乱码解码"],
   aiServices: ["AI 服务配置", "连接服务 · 提供商类型和模型"],
@@ -115,7 +115,7 @@ const moduleViewMap = {
   site_checkin: "moduleCheckin",
   auto_forward: "moduleAutoForward",
   magnet_import: "moduleMagnetImport",
-  magnet_export: "moduleMagnetExport",
+  magnet_export: "moduleMagnetImport",
   ltx_watch: "moduleMagnetImport",
   quote: "moduleQuote",
   chat_games: "moduleChatGames",
@@ -206,6 +206,27 @@ bindSaveButton("saveSendRedPacketConfig", saveSendRedPacketConfig, "发红包配
 bindSaveButton("saveGifConfig", saveGifConfig, "GIF 配置已保存");
 bindSaveButton("saveAutoForwardConfig", saveAutoForwardConfig, "自动转发配置已保存");
 bindSaveButton("saveMagnetImportConfig", saveMagnetImportConfig, "磁力数据导入配置已保存");
+document.querySelectorAll("[data-momo-config]").forEach((button) => {
+  button.addEventListener("click", () => openMomoConfig(button.dataset.momoConfig));
+});
+document.querySelectorAll("[data-momo-dismiss]").forEach((button) => {
+  button.addEventListener("click", () => button.closest("dialog").close());
+});
+document.getElementById("openMagnetImportHistory").addEventListener("click", () => {
+  document.getElementById("magnetImportHistoryDialog").showModal();
+  void loadMagnetImportHistory();
+});
+document.getElementById("refreshMagnetImportHistory").addEventListener("click", () => void loadMagnetImportHistory());
+document.getElementById("resetMagnetImportDedup").addEventListener("click", () => {
+  if (window.confirm("重置后，之前处理过的文件消息可以再次触发导入。保留历史记录。确定重置？")) {
+    void loadMagnetImportHistory("reset-dedup");
+  }
+});
+document.getElementById("clearMagnetImportHistory").addEventListener("click", () => {
+  if (window.confirm("清空历史记录，保留去重缓存。确定清空？")) {
+    void loadMagnetImportHistory("clear");
+  }
+});
 document.getElementById("magnetExportSettingsForm").addEventListener("submit", (event) => {
   event.preventDefault();
   const button = document.getElementById("saveMagnetExportConfig");
@@ -236,8 +257,10 @@ if (testLtxNotifyButton) {
 }
 const magnetImportForm = document.getElementById("magnetImportSettingsForm");
 if (magnetImportForm) {
-  magnetImportForm.addEventListener("input", () => renderMagnetImportPreview(magnetImportForm));
-  magnetImportForm.addEventListener("change", () => renderMagnetImportPreview(magnetImportForm));
+  magnetImportForm.addEventListener("change", (event) => {
+    renderMagnetImportPrivateRecipient(magnetImportForm);
+    if (event.target === magnetImportForm.elements.monitor_account) renderMagnetImportMonitor(magnetImportForm);
+  });
 }
 bindSaveButton("saveWordCloudConfig", saveWordCloudConfig, "词云配置已保存");
 bindSaveButton("saveQuoteConfig", saveQuoteConfig, "语录配置已保存");
@@ -263,6 +286,9 @@ document.querySelectorAll("[data-chart-window]").forEach((button) => {
 });
 renderStaticIcons();
 initSecretInputs();
+initMomoWorkspaceOrder();
+const listTagEditors = new WeakMap();
+document.querySelectorAll("[data-list-tags]").forEach(initListTagEditor);
 
 function showView(viewId) {
   const view = document.getElementById(viewId);
@@ -382,14 +408,7 @@ function prepareView(viewId) {
     if (module) fillAutoForwardSettings(module);
   }
   if (viewId === "moduleMagnetImport") {
-    const module = findModule("magnet_import");
-    if (module) fillMagnetImportSettings(module);
-    const watcher = findModule("ltx_watch");
-    if (watcher) fillLtxWatchSettings(watcher);
-  }
-  if (viewId === "moduleMagnetExport") {
-    const module = findModule("magnet_export");
-    if (module) fillMagnetExportSettings(module);
+    renderMomoStatus(state.modules);
   }
   if (viewId === "moduleQuote") {
     const module = findModule("quote");
@@ -422,6 +441,15 @@ function bindSaveButton(id, handler, successMessage) {
 
 async function withSaveFeedback(button, handler, successMessage = "已保存") {
   const originalText = button.textContent;
+  const notice = button.closest(".momo-dialog")?.querySelector("[data-momo-save-feedback]");
+  const showFeedback = (message, type) => {
+    if (!notice) {
+      showToast(message, type);
+      return;
+    }
+    notice.textContent = message;
+    notice.classList.toggle("momo-save-error", type === "error");
+  };
   button.disabled = true;
   button.classList.add("saving");
   button.textContent = "保存中...";
@@ -430,10 +458,10 @@ async function withSaveFeedback(button, handler, successMessage = "已保存") {
     if (result && typeof result === "object" && result.ok === false) {
       throw new Error(result.error || "保存失败");
     }
-    showToast(successMessage, "success");
+    showFeedback(successMessage, "success");
     return result;
   } catch (error) {
-    showToast(`保存失败：${error.message}`, "error");
+    showFeedback(`保存失败：${error.message}`, "error");
     throw error;
   } finally {
     button.disabled = false;
@@ -463,9 +491,8 @@ async function refreshAll() {
 async function refreshStatus() {
   const data = await getJson("/api/status");
   state.status = data;
-  if (document.getElementById("moduleMagnetExport").classList.contains("active")) {
-    const exporter = data.modules?.find((module) => module.id === "magnet_export");
-    if (exporter) renderMagnetExportStatus(exporter);
+  if (document.getElementById("moduleMagnetImport").classList.contains("active")) {
+    renderMomoStatus(data.modules || []);
   }
 
   document.getElementById("serviceState").textContent = data.service.state;
@@ -534,6 +561,9 @@ async function refreshModules() {
   const data = await getJson("/api/modules");
   state.modules = data.modules || [];
   syncModuleSidebar();
+  if (document.getElementById("moduleMagnetImport").classList.contains("active")) {
+    renderMomoStatus(state.modules);
+  }
   const container = document.getElementById("moduleCards");
   container.innerHTML = "";
   state.modules.forEach((module) => {
@@ -615,6 +645,133 @@ function openModuleConfig(module) {
   if (module.id === "red_packet") showRedPacketDetail(module);
   if (module.id === "checkin") showCheckinSettings(module);
   showView(viewId);
+  if (viewId === "moduleMagnetImport") {
+    document.querySelector(`[data-momo-config="${module.id}"]`)?.focus();
+    openMomoConfig(module.id);
+  }
+}
+
+function openMomoConfig(moduleId) {
+  const module = findModule(moduleId);
+  const settings = {
+    magnet_import: ["magnetImportDialog", fillMagnetImportSettings],
+    ltx_watch: ["ltxWatchDialog", fillLtxWatchSettings],
+    magnet_export: ["magnetExportDialog", fillMagnetExportSettings],
+  }[moduleId];
+  if (!module || !settings) return;
+  const [dialogId, fill] = settings;
+  fill(module);
+  document.getElementById(dialogId).showModal();
+}
+
+function renderMomoStatus(modules) {
+  for (const module of modules) {
+    if (module.id === "magnet_import") renderMagnetImportStatus(module);
+    if (module.id === "ltx_watch") renderLtxWatchStatus(module);
+    if (module.id === "magnet_export") renderMagnetExportStatus(module);
+  }
+}
+
+function initMomoWorkspaceOrder() {
+  const grid = document.getElementById("momoWorkspace");
+  const status = document.getElementById("momoOrderStatus");
+  const key = "telegrambot.momo.cardOrder";
+  const tiles = new Map(Array.from(grid.children, tile => [tile.dataset.momoTile, tile]));
+  let selected = null;
+  let drag = null;
+  let suppressClickUntil = 0;
+
+  try {
+    const saved = JSON.parse(localStorage.getItem(key) || "[]");
+    if (Array.isArray(saved)) {
+      for (const id of new Set([...saved, ...tiles.keys()])) {
+        if (tiles.has(id)) grid.appendChild(tiles.get(id));
+      }
+    }
+  } catch {
+    // Keep the default order if browser storage is unavailable.
+  }
+
+  function select(tile) {
+    selected?.querySelector(".momo-order-handle").setAttribute("aria-pressed", "false");
+    selected = tile;
+    selected?.querySelector(".momo-order-handle").setAttribute("aria-pressed", "true");
+  }
+
+  function swap(first, second) {
+    const order = Array.from(grid.children);
+    const from = order.indexOf(first);
+    const to = order.indexOf(second);
+    [order[from], order[to]] = [order[to], order[from]];
+    grid.append(...order);
+    select(null);
+    first.querySelector(".momo-order-handle").focus({ preventScroll: true });
+    status.textContent = `已将卡片移到第 ${to + 1} 位。`;
+    try {
+      localStorage.setItem(key, JSON.stringify(order.map(tile => tile.dataset.momoTile)));
+    } catch {
+      // The current order still works without persistent storage.
+    }
+  }
+
+  function setTarget(tile) {
+    if (tile === drag.target) return;
+    drag.target?.classList.remove("momo-drop-target");
+    drag.target = tile;
+    tile?.classList.add("momo-drop-target");
+  }
+
+  grid.addEventListener("click", event => {
+    const handle = event.target.closest(".momo-order-handle");
+    if (!handle || (event.detail && performance.now() < suppressClickUntil)) return;
+    const tile = handle.closest("[data-momo-tile]");
+    if (selected && selected !== tile) swap(selected, tile);
+    else {
+      select(selected === tile ? null : tile);
+      status.textContent = selected ? "已选中卡片，点选另一个手柄交换位置。" : "已取消选择。";
+    }
+  });
+  grid.addEventListener("keydown", event => {
+    if (event.key !== "Escape" || !selected) return;
+    select(null);
+    status.textContent = "已取消选择。";
+  });
+  grid.addEventListener("pointerdown", event => {
+    const handle = event.target.closest(".momo-order-handle");
+    if (!handle || drag || event.button !== 0 || !event.isPrimary) return;
+    drag = {
+      pointer: event.pointerId, tile: handle.closest("[data-momo-tile]"),
+      x: event.clientX, y: event.clientY, moving: false, target: null,
+    };
+    handle.setPointerCapture(event.pointerId);
+  });
+  grid.addEventListener("pointermove", event => {
+    if (!drag || event.pointerId !== drag.pointer) return;
+    if (!drag.moving && Math.hypot(event.clientX - drag.x, event.clientY - drag.y) < 6) return;
+    drag.moving = true;
+    drag.tile.classList.add("momo-dragging");
+    const tile = document.elementFromPoint(event.clientX, event.clientY)?.closest("[data-momo-tile]");
+    setTarget(tile && tile !== drag.tile && grid.contains(tile) ? tile : null);
+  });
+
+  function finishDrag(event) {
+    if (!drag || event.pointerId !== drag.pointer) return;
+    const { tile, target, moving } = drag;
+    tile.classList.remove("momo-dragging");
+    setTarget(null);
+    drag = null;
+    if (moving) suppressClickUntil = performance.now() + 80;
+    if (event.type === "pointerup" && target) swap(tile, target);
+  }
+  for (const event of ["pointerup", "pointercancel", "lostpointercapture"]) {
+    grid.addEventListener(event, finishDrag);
+  }
+}
+
+function saveMomoModuleSettings(moduleId, config, enabled) {
+  const payload = { config };
+  if (enabled.checked !== enabled.defaultChecked) payload.enabled = enabled.checked;
+  return putJson(`/api/modules/${moduleId}`, payload);
 }
 
 async function toggleModuleEnabled(moduleId, enabled) {
@@ -648,15 +805,6 @@ async function toggleModuleEnabled(moduleId, enabled) {
   }
   if (moduleId === "auto_forward" && document.getElementById("moduleAutoForward").classList.contains("active")) {
     fillAutoForwardSettings(result.module, enabled ? "模块已启用并实时生效" : "模块已禁用并实时生效");
-  }
-  if (moduleId === "magnet_import" && document.getElementById("moduleMagnetImport").classList.contains("active")) {
-    fillMagnetImportSettings(result.module, enabled ? "模块已启用并实时生效" : "模块已禁用并实时生效");
-  }
-  if (moduleId === "magnet_export" && document.getElementById("moduleMagnetExport").classList.contains("active")) {
-    fillMagnetExportSettings(result.module);
-  }
-  if (moduleId === "ltx_watch" && document.getElementById("moduleMagnetImport").classList.contains("active")) {
-    fillLtxWatchSettings(result.module, enabled ? "模块已启用并实时生效" : "模块已禁用并实时生效");
   }
   if (moduleId === "word_cloud" && document.getElementById("moduleWordCloud").classList.contains("active")) {
     fillWordCloudSettings(result.module, enabled ? "模块已启用并实时生效" : "模块已禁用并实时生效");
@@ -1151,7 +1299,123 @@ function setFormValue(form, name, value) {
 }
 
 function setFormLines(form, name, value) {
-  if (form.elements[name]) form.elements[name].value = Array.isArray(value) ? value.join("\n") : "";
+  const field = form.elements[name];
+  if (!field) return;
+  field.value = Array.isArray(value) ? value.join("\n") : "";
+  listTagEditors.get(field)?.reset();
+}
+
+function collectListTagValues(field) {
+  listTagEditors.get(field)?.commit();
+  return listTagValues(field.value);
+}
+
+function listTagValues(text) {
+  return text.split(/\r?\n/).map(value => value.trim()).filter(Boolean);
+}
+
+function initListTagEditor(field) {
+  const label = field.labels[0];
+  const name = label.textContent.trim();
+  const editor = document.getElementById("listTagEditorTemplate").content.firstElementChild.cloneNode(true);
+  const list = editor.querySelector(".list-tag-items");
+  const actions = editor.querySelector(".list-tag-actions");
+  const add = editor.querySelector("[data-tag-add]");
+  const batch = editor.querySelector("[data-tag-batch]");
+  const panel = editor.querySelector(".list-tag-draft");
+  const input = editor.querySelector("[data-tag-draft]");
+  let trigger = add;
+  let batchMode = false;
+
+  add.id = `${field.id}-add`;
+  add.setAttribute("aria-label", `添加${name}`);
+  batch.setAttribute("aria-label", `批量添加${name}`);
+  list.setAttribute("aria-label", name);
+  label.htmlFor = add.id;
+  field.after(editor);
+  field.hidden = true;
+
+  function render() {
+    list.querySelectorAll(".list-tag-item").forEach(item => item.remove());
+    const items = document.createDocumentFragment();
+    listTagValues(field.value).forEach((value, index) => {
+      const item = document.createElement("li");
+      item.className = "list-tag-item";
+      const text = document.createElement("span");
+      text.textContent = value;
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.textContent = "×";
+      remove.setAttribute("aria-label", `移除${name}：${value}`);
+      remove.addEventListener("click", () => {
+        const values = listTagValues(field.value);
+        values.splice(index, 1);
+        field.value = values.join("\n");
+        render();
+        const buttons = list.querySelectorAll(".list-tag-item button");
+        (buttons[index] || buttons[index - 1] || add).focus();
+      });
+      item.append(text, remove);
+      items.appendChild(item);
+    });
+    list.insertBefore(items, actions);
+  }
+
+  function reset() {
+    panel.hidden = true;
+    input.value = "";
+    render();
+  }
+
+  function open(button, multiple) {
+    trigger = button;
+    batchMode = multiple;
+    input.rows = multiple ? 4 : 1;
+    input.placeholder = multiple ? "每行一项，可粘贴多行" : field.placeholder || "输入一项";
+    input.setAttribute("aria-label", `${multiple ? "批量添加" : "添加"}${name}`);
+    panel.hidden = false;
+    input.focus();
+  }
+
+  function commit() {
+    if (panel.hidden) return;
+    const added = listTagValues(input.value).map(value => field.hasAttribute("data-strip-leading-at")
+      ? value.replace(/^@/, "") : value);
+    const values = listTagValues(field.value);
+    for (const value of added) {
+      if (value && !values.includes(value)) values.push(value);
+    }
+    field.value = values.join("\n");
+    reset();
+  }
+
+  function commitAndFocus() {
+    commit();
+    trigger.focus();
+  }
+
+  function cancel() {
+    reset();
+    trigger.focus();
+  }
+
+  add.addEventListener("click", () => open(add, false));
+  batch.addEventListener("click", () => open(batch, true));
+  editor.querySelector("[data-tag-commit]").addEventListener("click", commitAndFocus);
+  editor.querySelector("[data-tag-cancel]").addEventListener("click", cancel);
+  panel.addEventListener("keydown", event => {
+    if (event.isComposing || event.keyCode === 229) return;
+    if (event.key === "Escape") {
+      event.preventDefault();
+      cancel();
+    }
+    if (event.target === input && event.key === "Enter" && (!batchMode || event.ctrlKey || event.metaKey)) {
+      event.preventDefault();
+      commitAndFocus();
+    }
+  });
+  listTagEditors.set(field, { reset, commit });
+  render();
 }
 
 async function saveAiServicesConfig() {
@@ -1591,60 +1855,117 @@ const MAGNET_IMPORT_STATUS = {
   cancelled: "已取消",
 };
 
-const MAGNET_IMPORT_PREVIEW_SAMPLE = {
-  command: "/import",
-  file: "x1080x_all_2026-10-09.csv",
-  size: "12.4 MB",
-  max_size: "2048",
-  imported: "128",
-  updated: "6",
-  skipped: "3",
-  errors: "0",
-  total: "137",
-};
-
-const MAGNET_IMPORT_PREVIEW_ROWS = [
-  ["reply_text", "自动导入成功"],
-  ["manual_success_text", "手动导入成功"],
-  ["reply_denied_text", "无权限"],
-  ["reply_need_reply_text", "未回复 CSV"],
-  ["reply_not_csv_text", "回复的不是 CSV"],
-  ["reply_duplicate_text", "重复或处理中"],
-  ["reply_oversized_text", "文件超限"],
-  ["reply_missing_credentials_text", "未配置 momo 账号"],
-  ["reply_failed_text", "导入失败"],
-];
-
-function renderMagnetReply(template, values = MAGNET_IMPORT_PREVIEW_SAMPLE) {
-  return String(template || "").replace(/\{([A-Za-z_][A-Za-z0-9_]*)\}/g, (match, key) =>
-    Object.prototype.hasOwnProperty.call(values, key) ? String(values[key]) : match
-  );
+async function loadMagnetImportHistory(action = "") {
+  const buttons = ["refreshMagnetImportHistory", "resetMagnetImportDedup", "clearMagnetImportHistory"]
+    .map(id => document.getElementById(id));
+  if (buttons[0].disabled) return;
+  const notice = document.getElementById("magnetImportHistoryNotice");
+  buttons.forEach(button => { button.disabled = true; });
+  notice.hidden = false;
+  notice.classList.remove("momo-save-error");
+  notice.textContent = action ? "正在保存…" : "正在读取记录…";
+  const endpoint = "/api/modules/magnet_import/history";
+  try {
+    const data = action ? await postJson(endpoint, { action }) : await getJson(endpoint);
+    renderMagnetImportHistory(data.history || []);
+    notice.hidden = !action;
+    notice.textContent = action === "clear" ? "已清空历史记录。" : "已重置去重缓存。";
+  } catch (error) {
+    notice.textContent = error.message;
+    notice.classList.add("momo-save-error");
+  } finally {
+    buttons.forEach(button => { button.disabled = false; });
+  }
 }
 
-function renderMagnetImportPreview(form = document.getElementById("magnetImportSettingsForm")) {
-  const container = document.getElementById("magnetImportPreview");
-  if (!container || !form) return;
-  container.replaceChildren(
-    ...MAGNET_IMPORT_PREVIEW_ROWS.map(([name, label]) => {
-      const field = form.elements[name];
-      const text = renderMagnetReply(field ? field.value : "").trim();
-      const row = document.createElement("div");
-      row.className = text ? "magnet-preview-row" : "magnet-preview-row empty";
-      const head = document.createElement("span");
-      head.className = "magnet-preview-label";
-      head.textContent = label;
-      const body = document.createElement("p");
-      body.textContent = text || "（留空：保存后使用默认文案）";
-      row.append(head, body);
-      return row;
-    })
-  );
+function renderMagnetImportHistory(history) {
+  document.getElementById("magnetImportHistoryEmpty").hidden = Boolean(history.length);
+  document.getElementById("magnetImportHistoryTable").hidden = !history.length;
+  document.getElementById("magnetImportLegacyHistoryHint").hidden = !history.some(record => !record.source);
+  const rows = document.createDocumentFragment();
+  for (const record of history) {
+    const row = document.createElement("tr");
+    const status = MAGNET_IMPORT_STATUS[record.status] || "—";
+    const source = { manual: "手动导入", automatic: "自动导入" }[record.source] || "—";
+    const username = record.sender_username ? `@${record.sender_username}` : "";
+    const sender = username && record.sender_name
+      ? `${record.sender_name} (${username})`
+      : record.sender_name || username || record.sender_id || "—";
+    const counts = record.counts;
+    const result = counts
+      ? `总计 ${counts.total} · 新增 ${counts.imported} · 跳过 ${counts.skipped} · 更新 ${counts.updated} · 错误 ${counts.errors}`
+      : [status, record.status === "imported" ? "" : record.detail].filter(Boolean).join(" · ");
+    for (const value of [record.at || "—", record.file || "—", sender, source, result]) {
+      const cell = document.createElement("td");
+      cell.textContent = value;
+      row.appendChild(cell);
+    }
+    if (record.status === "imported") row.lastElementChild.className = "momo-history-success";
+    if (record.status === "failed") row.lastElementChild.className = "momo-save-error";
+    rows.appendChild(row);
+  }
+  document.getElementById("magnetImportHistoryRows").replaceChildren(rows);
+}
+
+function renderMagnetImportPrivateRecipient(form) {
+  const { private_replies: enabled, private_reply_recipient: mode, private_reply_chat_id: customId } = form.elements;
+  const showRecipient = enabled.checked && !enabled.disabled && !mode.disabled;
+  const showCustomId = showRecipient && mode.value === "custom";
+  document.getElementById("magnetImportPrivateRecipientFields").hidden = !showRecipient;
+  document.getElementById("magnetImportCustomRecipientField").hidden = !showCustomId;
+  document.getElementById("magnetImportManualRecipientHint").hidden = showCustomId;
+  if (showCustomId) mode.removeAttribute("aria-describedby");
+  else mode.setAttribute("aria-describedby", "magnetImportManualRecipientHint");
+  customId.disabled = !showCustomId;
+  customId.required = showCustomId;
+}
+
+function renderMagnetImportMonitor(form) {
+  const mode = form.elements.monitor_account;
+  const personal = mode.value === "personal";
+  document.getElementById("magnetPersonalSessionField").hidden = !personal;
+  document.getElementById("magnetPersonalMonitorHint").hidden = !personal;
+  document.getElementById("magnetBotMonitorHint").hidden = personal;
+  const session = form.elements.monitor_session_name;
+  session.disabled = !personal || mode.disabled;
+  if (personal) {
+    const notice = document.getElementById("magnetPersonalSessionNotice");
+    notice.hidden = false;
+    notice.textContent = "正在核对个人会话…";
+    void getJson("/api/sessions/telegram").then(data => {
+      if (session.disabled) return;
+      const activeName = session.value || session.dataset.savedName;
+      const files = data.sessions || [];
+      const choices = files.filter(item => item.account_type === "personal");
+      const placeholder = new Option(choices.length ? "请选择个人会话" : "暂无可选的个人会话", "");
+      placeholder.disabled = true;
+      session.replaceChildren(placeholder, ...choices.map(({ name }) => new Option(name, name)));
+      const found = choices.some(({ name }) => name === activeName);
+      session.value = found ? activeName : "";
+      const saved = form.dataset.savedMonitorAccount === "personal" && session.dataset.savedName;
+      const message = files.some(item => typeof item.account_type !== "string")
+        ? "更新后端后即可核对会话类型。"
+        : saved && !found ? `当前保存的会话「${saved}」未列入已验证的个人会话。` : "";
+      notice.hidden = !message;
+      notice.textContent = message;
+    }).catch(() => {
+      if (!session.disabled) notice.textContent = "无法核对个人会话，请稍后再试。";
+    });
+  }
 }
 
 function fillMagnetImportSettings(module, notice = "") {
   const config = module.config || {};
   const form = document.getElementById("magnetImportSettingsForm");
   if (!form) return;
+  form.elements.enabled.defaultChecked = form.elements.enabled.checked = Boolean(module.enabled);
+  setFormValue(form, "monitor_account", config.monitor_account || "bot");
+  form.dataset.savedMonitorAccount = config.monitor_account || "bot";
+  const monitorSession = form.elements.monitor_session_name;
+  monitorSession.dataset.savedName = config.monitor_session_name || "";
+  monitorSession.value = monitorSession.dataset.savedName;
+  form.elements.monitor_account.disabled = typeof config.monitor_account !== "string";
+  renderMagnetImportMonitor(form);
   setFormLines(form, "watch_chats", config.watch_chats || []);
   form.elements.manual_only.checked = Boolean(config.manual_only);
   if (form.elements.silent_denied) form.elements.silent_denied.checked = config.silent_denied !== false;
@@ -1670,68 +1991,89 @@ function fillMagnetImportSettings(module, notice = "") {
   setFormValue(form, "api_password", "");
   resetSecretInput(form.elements.api_password);
   setFormValue(form, "import_timeout_seconds", config.import_timeout_seconds ?? 1800);
-  setFormValue(form, "auto_reply_private_chat_id", config.auto_reply_private_chat_id || "");
+  const privateReplies = form.elements.private_replies;
+  privateReplies.checked = config.private_replies ?? Boolean(config.auto_reply_private_chat_id);
+  privateReplies.disabled = typeof config.private_replies !== "boolean";
+  form.elements.private_reply_recipient.disabled = typeof config.private_reply_recipient !== "string";
+  setFormValue(form, "private_reply_recipient", config.private_reply_recipient || "manual_owner");
+  setFormValue(form, "private_reply_chat_id", config.private_reply_chat_id || "");
+  document.getElementById("magnetImportPrivateReplyHint").textContent = privateReplies.disabled
+    ? "更新后端后即可设置私聊通知。"
+    : "开启后，自动和手动导入的通知都发到 Bot 私聊。接收人需先在 Bot 私聊中点击「开始」。";
+  renderMagnetImportPrivateRecipient(form);
   setFormValue(form, "reply_text", config.reply_text || "");
   setFormValue(form, "manual_success_text", config.manual_success_text || "");
-  setFormValue(form, "reply_denied_text", config.reply_denied_text || "");
-  setFormValue(form, "reply_need_reply_text", config.reply_need_reply_text || "");
-  setFormValue(form, "reply_not_csv_text", config.reply_not_csv_text || "");
-  setFormValue(form, "reply_duplicate_text", config.reply_duplicate_text || "");
-  setFormValue(form, "reply_oversized_text", config.reply_oversized_text || "");
-  setFormValue(form, "reply_missing_credentials_text", config.reply_missing_credentials_text || "");
-  setFormValue(form, "reply_failed_text", config.reply_failed_text || "");
-  renderMagnetImportPreview(form);
+  renderMagnetImportStatus(module);
+  document.getElementById("magnetImportSaveState").textContent = notice || "保存后新的导入请求会使用新配置。";
+}
+
+function renderMagnetImportStatus(module) {
+  const config = module.config || {};
   const stateTag = document.getElementById("magnetImportModuleState");
-  stateTag.textContent = module.enabled ? "模块已启用" : "模块未启用";
+  stateTag.textContent = module.enabled ? "已启用" : "未启用";
   stateTag.className = `tag ${module.enabled ? "enabled" : "disabled"}`;
   const passwordTag = document.getElementById("magnetImportPasswordState");
   passwordTag.textContent = config.has_api_password ? "已配置密码" : "未配置密码";
   passwordTag.className = `tag ${config.has_api_password ? "enabled" : "disabled"}`;
+  document.getElementById("magnetImportWatchCount").textContent = `监听 ${config.watch_chats?.length || 0} 群`;
   const metrics = module.metrics || {};
+  const monitorStatus = document.getElementById("magnetPersonalMonitorStatus");
+  monitorStatus.textContent = config.monitor_account === "personal"
+    ? (metrics.monitor_connected ? " 个人会话已连接。" : ` ${metrics.monitor_detail || "个人会话未连接。"}`)
+    : "";
   document.getElementById("magnetImportCount").textContent =
     `累计导入 ${metrics.imported || 0} 次 · 拦截 ${metrics.denied || 0} 次`;
-  const last = metrics.last || {};
-  document.getElementById("magnetImportLast").textContent = last.file
-    ? `最近：${last.at || ""} ${last.file} · ${MAGNET_IMPORT_STATUS[last.status] || last.status}${last.detail ? ` · ${last.detail}` : ""}`
-    : "暂无导入记录";
-  document.getElementById("magnetImportSaveState").textContent = notice || "保存后新的导入请求会使用新配置。";
+  const last = metrics.last_result ?? metrics.last ?? {};
+  document.getElementById("magnetImportLastEmpty").hidden = Boolean(last.file);
+  document.getElementById("magnetImportLast").hidden = !last.file;
+  document.getElementById("magnetImportLastTime").textContent = last.at || "—";
+  document.getElementById("magnetImportLastFile").textContent = last.file || "—";
+  const result = document.getElementById("magnetImportLastStatus");
+  result.textContent = MAGNET_IMPORT_STATUS[last.status] || last.status || "—";
+  result.className = `tag ${{ imported: "enabled", failed: "disabled" }[last.status] || ""}`;
 }
 
 function collectMagnetImportSettings() {
   const form = document.getElementById("magnetImportSettingsForm");
   const data = {
-    watch_chats: splitLines(form.elements.watch_chats.value),
+    watch_chats: collectListTagValues(form.elements.watch_chats),
     manual_only: form.elements.manual_only.checked,
     silent_denied: form.elements.silent_denied ? form.elements.silent_denied.checked : true,
-    manual_commands: splitLines(form.elements.manual_commands.value),
-    manual_mention_commands: splitLines(form.elements.manual_mention_commands.value),
-    sender_usernames: splitLines(form.elements.sender_usernames.value).map((item) => item.replace(/^@/, "")),
-    sender_ids: splitLines(form.elements.sender_ids.value),
-    manual_owner_ids: splitLines(form.elements.manual_owner_ids.value),
+    manual_commands: collectListTagValues(form.elements.manual_commands),
+    manual_mention_commands: collectListTagValues(form.elements.manual_mention_commands),
+    sender_usernames: collectListTagValues(form.elements.sender_usernames),
+    sender_ids: collectListTagValues(form.elements.sender_ids),
+    manual_owner_ids: collectListTagValues(form.elements.manual_owner_ids),
     file_name_pattern: form.elements.file_name_pattern.value.trim(),
     max_file_size_mb: Number(form.elements.max_file_size_mb.value || 2048),
     download_retries: Number(form.elements.download_retries.value || 5),
     api_base_url: form.elements.api_base_url.value.trim(),
     api_username: form.elements.api_username.value.trim(),
     import_timeout_seconds: Number(form.elements.import_timeout_seconds.value || 1800),
-    auto_reply_private_chat_id: form.elements.auto_reply_private_chat_id.value.trim(),
     reply_text: form.elements.reply_text.value.trim(),
     manual_success_text: form.elements.manual_success_text.value.trim(),
-    reply_denied_text: form.elements.reply_denied_text.value.trim(),
-    reply_need_reply_text: form.elements.reply_need_reply_text.value.trim(),
-    reply_not_csv_text: form.elements.reply_not_csv_text.value.trim(),
-    reply_duplicate_text: form.elements.reply_duplicate_text.value.trim(),
-    reply_oversized_text: form.elements.reply_oversized_text.value.trim(),
-    reply_missing_credentials_text: form.elements.reply_missing_credentials_text.value.trim(),
-    reply_failed_text: form.elements.reply_failed_text.value.trim(),
   };
+  const { private_replies: enabled, private_reply_recipient: mode, private_reply_chat_id: customId } = form.elements;
+  if (!form.elements.monitor_account.disabled) data.monitor_account = form.elements.monitor_account.value;
+  if (!form.elements.monitor_session_name.disabled && form.elements.monitor_session_name.value) {
+    data.monitor_session_name = form.elements.monitor_session_name.value;
+  }
+  if (!enabled.disabled) data.private_replies = enabled.checked;
+  if (!mode.disabled) data.private_reply_recipient = mode.value;
+  if (!customId.disabled) data.private_reply_chat_id = customId.value.trim();
   const password = form.elements.api_password.value;
   if (password) data.api_password = password;
   return data;
 }
 
 async function saveMagnetImportConfig() {
-  const result = await putJson("/api/modules/magnet_import", { config: collectMagnetImportSettings() });
+  const form = document.getElementById("magnetImportSettingsForm");
+  const session = form.elements.monitor_session_name;
+  if (!session.disabled && !session.value && form.dataset.savedMonitorAccount !== "personal") {
+    throw new Error("请选择一个已验证的个人会话。");
+  }
+  if (!form.elements.private_reply_chat_id.reportValidity()) throw new Error("请填写有效的 Telegram 用户 ID。");
+  const result = await saveMomoModuleSettings("magnet_import", collectMagnetImportSettings(), form.elements.enabled);
   const index = state.modules.findIndex((module) => module.id === "magnet_import");
   if (index >= 0) state.modules[index] = result.module;
   fillMagnetImportSettings(result.module, result.ok ? "已保存，新的导入请求会使用新配置。" : "保存失败");
@@ -1747,12 +2089,18 @@ function fillMagnetExportSettings(module) {
   form.elements.source_site.value = config.source_site || "";
   form.elements.filename_template.value = config.filename_template || "";
   setFormLines(form, "forum_ids", config.forum_ids || []);
-  form.elements.enabled.checked = module.enabled;
+  form.elements.enabled.defaultChecked = form.elements.enabled.checked = Boolean(module.enabled);
   renderMagnetExportStatus(module);
 }
 
 function renderMagnetExportStatus(module) {
-  const detail = module.enabled ? module.metrics?.detail || "等待定时导出" : "未启用";
+  const config = module.config || {};
+  const badge = document.getElementById("magnetExportModuleState");
+  badge.textContent = module.enabled ? "已启用" : "未启用";
+  badge.className = `tag ${module.enabled ? "enabled" : "disabled"}`;
+  document.getElementById("magnetExportSchedule").textContent = `每天 ${config.daily_time || "21:00"}（北京时间）`;
+  document.getElementById("magnetExportBoardCount").textContent = `${config.forum_ids?.length || 0} 个板块`;
+  const detail = module.enabled ? module.metrics?.detail || "等待定时导出" : "按指定时间导出新增记录并发送 CSV。";
   const text = module.enabled && module.status === "error"
     ? `执行失败，稍后重试 · ${detail}`
     : detail;
@@ -1767,13 +2115,13 @@ async function saveMagnetExportConfig() {
     target: form.elements.target.value.trim(),
     source_site: form.elements.source_site.value.trim(),
     filename_template: form.elements.filename_template.value.trim(),
-    forum_ids: form.elements.forum_ids.value.split("\n").map((line) => line.trim()).filter(Boolean),
+    forum_ids: collectListTagValues(form.elements.forum_ids),
   };
   const enabled = form.elements.enabled.checked;
   if (enabled && (!config.target || !config.forum_ids.length)) {
     throw new Error("请填写目标群和至少一个板块 ID");
   }
-  const result = await putJson("/api/modules/magnet_export", { config, enabled });
+  const result = await saveMomoModuleSettings("magnet_export", config, form.elements.enabled);
   await refreshModules();
   fillMagnetExportSettings(findModule("magnet_export") || result.module);
   return result;
@@ -1783,6 +2131,7 @@ function fillLtxWatchSettings(module, notice = "") {
   const config = module.config || {};
   const form = document.getElementById("ltxWatchSettingsForm");
   if (!form) return;
+  form.elements.enabled.defaultChecked = form.elements.enabled.checked = Boolean(module.enabled);
   const setCheck = (name, value) => {
     const field = form.elements[name];
     if (field) field.checked = Boolean(value);
@@ -1815,8 +2164,15 @@ function fillLtxWatchSettings(module, notice = "") {
   }
   setValue("notify_text", config.notify_text || "");
 
+  renderLtxWatchStatus(module);
+  renderLtxWatchSamples(module.metrics?.samples || []);
+  document.getElementById("ltxWatchSaveState").textContent = notice || "保存后下一轮轮询生效。";
+}
+
+function renderLtxWatchStatus(module) {
+  const config = module.config || {};
   const stateTag = document.getElementById("ltxWatchModuleState");
-  stateTag.textContent = module.enabled ? "模块已启用" : "模块未启用";
+  stateTag.textContent = module.enabled ? "已启用" : "未启用";
   stateTag.className = `tag ${module.enabled ? "enabled" : "disabled"}`;
   const dryTag = document.getElementById("ltxWatchDryRun");
   const dry = config.dry_run !== false;
@@ -1850,8 +2206,6 @@ function fillLtxWatchSettings(module, notice = "") {
   } else {
     last.textContent = "尚未运行";
   }
-  renderLtxWatchSamples(metrics.samples || []);
-  document.getElementById("ltxWatchSaveState").textContent = notice || "保存后下一轮轮询生效。";
 }
 
 const LTX_SAMPLE_STATUS = {
@@ -1962,7 +2316,8 @@ function collectLtxWatchSettings() {
 }
 
 async function saveLtxWatchConfig() {
-  const result = await putJson("/api/modules/ltx_watch", { config: collectLtxWatchSettings() });
+  const form = document.getElementById("ltxWatchSettingsForm");
+  const result = await saveMomoModuleSettings("ltx_watch", collectLtxWatchSettings(), form.elements.enabled);
   const index = state.modules.findIndex((module) => module.id === "ltx_watch");
   if (index >= 0 && result.module) state.modules[index] = result.module;
   const current = state.modules.find((module) => module.id === "ltx_watch") || { config: collectLtxWatchSettings(), metrics: {}, enabled: true };
@@ -3042,9 +3397,12 @@ function renderSessionLogin(data) {
         const row = document.createElement("span");
         row.className = "session-file";
         row.textContent = `${item.name}.session`;
+        const badge = document.createElement("span");
+        badge.className = item.account_type === "personal" ? "tag enabled" : "tag";
+        badge.textContent = { personal: "个人账号", bot: "Bot", unauthorized: "未登录" }[item.account_type] || "待验证";
         const meta = document.createElement("em");
         meta.textContent = `${item.modified} · ${item.size} B`;
-        row.appendChild(meta);
+        row.append(badge, meta);
         list.appendChild(row);
       });
     }

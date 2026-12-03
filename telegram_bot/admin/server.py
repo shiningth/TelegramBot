@@ -328,6 +328,12 @@ class AdminServer:
                     self._json(app.status_snapshot())
                 elif parsed.path == "/api/modules":
                     self._json({"modules": app.modules.cards()})
+                elif parsed.path == "/api/modules/magnet_import/history":
+                    module = app.modules.get("magnet_import")
+                    if module is None:
+                        self.send_error(HTTPStatus.NOT_FOUND)
+                        return
+                    self._json({"history": module.import_history()})
                 elif parsed.path.startswith("/api/modules/"):
                     module_id = parsed.path.rsplit("/", 1)[-1]
                     module = app.modules.get(module_id)
@@ -347,7 +353,7 @@ class AdminServer:
                 elif parsed.path == "/api/settings/network":
                     self._json(app.network_settings_snapshot())
                 elif parsed.path == "/api/sessions/telegram":
-                    self._json(app.session_login_state())
+                    self._json(app.session_login_state(identify=True))
                 elif parsed.path == "/api/groups":
                     try:
                         self._json({"groups": app.list_groups()})
@@ -406,6 +412,21 @@ class AdminServer:
                 elif parsed.path == "/api/modules/ltx_watch/notify-test":
                     result = app.run_module_action("ltx_watch", "notify_test")
                     self._json(result, HTTPStatus.OK if result.get("ok") else HTTPStatus.BAD_REQUEST)
+                elif parsed.path == "/api/modules/magnet_import/history":
+                    module = app.modules.get("magnet_import")
+                    if module is None:
+                        self.send_error(HTTPStatus.NOT_FOUND)
+                        return
+                    try:
+                        module.update_import_history(self._body_json().get("action", ""))
+                    except ValueError as exc:
+                        self._json({"ok": False, "error": str(exc)}, HTTPStatus.BAD_REQUEST)
+                        return
+                    except OSError:
+                        logger.exception("Failed to update magnet import history")
+                        self._json({"ok": False, "error": "无法保存导入记录"}, HTTPStatus.INTERNAL_SERVER_ERROR)
+                        return
+                    self._json({"ok": True, "history": module.import_history()})
                 elif parsed.path == "/api/modules/site_checkin/run":
                     result = app.run_module_action("site_checkin", "run_now", body=self._body_json())
                     self._json(result, HTTPStatus.OK if result.get("ok") else HTTPStatus.BAD_REQUEST)

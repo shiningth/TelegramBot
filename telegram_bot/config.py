@@ -7,7 +7,7 @@ from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from pathlib import Path
 from tempfile import NamedTemporaryFile
-from typing import Any
+from typing import Any, ClassVar
 
 
 def _deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
@@ -268,6 +268,8 @@ class AutoForwardConfig:
 
 @dataclass
 class MagnetImportConfig:
+    monitor_account: str = "bot"
+    monitor_session_name: str = "csv_user"
     manual_only: bool = False
     # 手动模式下可用于触发的指令（精确匹配，大小写不敏感）；@机器人 触发词单独配置
     manual_commands: list[str] = field(default_factory=lambda: ["/import", "/导入"])
@@ -287,7 +289,9 @@ class MagnetImportConfig:
     api_password: str = ""
     update_existing: bool = False
     skip_duplicates: bool = True
-    auto_reply_private_chat_id: str = ""
+    private_replies: bool = False
+    private_reply_recipient: str = "manual_owner"
+    private_reply_chat_id: str = ""
     reply_text: str = (
         "✅ 已自动导入 {file}\n"
         "校对：共 {total} 行，有效 {valid} 行，文件内重复 {dupes} 行，坏行 {invalid} 行\n"
@@ -300,17 +304,24 @@ class MagnetImportConfig:
         "预检：库里已有 {existing} 条，未上传\n"
         "导入：新增 {imported}，跳过 {skipped}，更新 {updated}，错误 {errors}"
     )
-    reply_denied_text: str = "只有指定的管理员可以手动触发导入。"
-    reply_need_reply_text: str = "请回复一条 CSV 文件消息，再发送 {command}。"
-    reply_not_csv_text: str = "回复的消息必须是符合文件名规则的 CSV 文件。"
-    reply_duplicate_text: str = "这份文件正在处理或已经处理过，请查看导入记录。"
-    reply_oversized_text: str = "文件超过 {max_size} MB，无法导入。"
-    reply_missing_credentials_text: str = "尚未配置 momo 登录信息，请联系管理员。"
-    reply_failed_text: str = "导入失败，请在管理后台查看错误详情，修复后可再次回复触发。"
+    reply_denied_text: ClassVar[str] = "只有指定的管理员可以手动触发导入。"
+    reply_need_reply_text: ClassVar[str] = "请回复一条 CSV 文件消息，再发送 {command}。"
+    reply_not_csv_text: ClassVar[str] = "回复的消息必须是符合文件名规则的 CSV 文件。"
+    reply_duplicate_text: ClassVar[str] = "这份文件正在处理或已经处理过，请查看导入记录。"
+    reply_oversized_text: ClassVar[str] = "文件超过 {max_size} MB，无法导入。"
+    reply_missing_credentials_text: ClassVar[str] = "尚未配置 momo 登录信息，请联系管理员。"
+    reply_failed_text: ClassVar[str] = "导入失败，请在管理后台查看错误详情，修复后可再次回复触发。"
     download_dir: str = "runtime/tmp/magnet_import"
     download_retries: int = 5
     import_timeout_seconds: float = 1800.0
     state_store: str = "runtime/data/magnet_import_state.json"
+
+    @property
+    def private_reply_recipient_id(self) -> int | None:
+        if self.private_reply_recipient == "custom":
+            return int(self.private_reply_chat_id) if self.private_reply_chat_id else None
+        owners = {user_id for user_id in self.manual_owner_ids if user_id > 0}
+        return owners.pop() if len(owners) == 1 else None
 
 
 @dataclass
@@ -721,6 +732,8 @@ class AppConfig:
             cls.ensure_file(path)
         with path.open("r", encoding="utf-8") as fp:
             local = json.load(fp)
+        if isinstance(local.get("magnet_import"), dict):
+            local["magnet_import"] = migrate_magnet_import_private_replies(local["magnet_import"])
         merged = _deep_merge(base, local)
         _apply_env_overrides(merged)
         return cls.from_dict(merged)
@@ -1044,10 +1057,23 @@ def _auto_forward_config_from_dict(data: Any) -> AutoForwardConfig:
     )
 
 
+def migrate_magnet_import_private_replies(data: dict[str, Any]) -> dict[str, Any]:
+    if "auto_reply_private_chat_id" in data:
+        data = dict(data)
+        legacy_chat_id = str(data.pop("auto_reply_private_chat_id") or "").strip()
+        data.setdefault("private_reply_chat_id", legacy_chat_id)
+        data.setdefault("private_replies", bool(legacy_chat_id))
+        data.setdefault("private_reply_recipient", "custom" if legacy_chat_id else "manual_owner")
+    if "private_reply_recipient" not in data and str(data.get("private_reply_chat_id") or "").strip():
+        data = {**data, "private_reply_recipient": "custom"}
+    return data
+
+
 def magnet_import_config_from_dict(data: Any) -> MagnetImportConfig:
     defaults = MagnetImportConfig()
     if not isinstance(data, dict):
         return defaults
+    data = migrate_magnet_import_private_replies(data)
 
     def _int(key: str, low: int, high: int) -> int:
         try:
@@ -1089,10 +1115,21 @@ def magnet_import_config_from_dict(data: Any) -> MagnetImportConfig:
         return values
 
     watch_chats = data.get("watch_chats")
-    private_chat_id = str(data.get("auto_reply_private_chat_id") or "").strip()
+    monitor_account = data.get("monitor_account", defaults.monitor_account)
+    if monitor_account not in ("bot", "personal"):
+        raise ValueError("CSV 监控账号须选择 Bot 或个人账号。")
+    monitor_session_name = str(data.get("monitor_session_name") or defaults.monitor_session_name).strip()
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,40}", monitor_session_name):
+        raise ValueError("CSV 个人会话名只能用字母、数字、下划线、短横线，最多 40 个字符。")
+    recipient = data.get("private_reply_recipient", defaults.private_reply_recipient)
+    if recipient not in ("manual_owner", "custom"):
+        raise ValueError("私聊通知接收人须选择手动指令用户 ID 或自定义 ID。")
+    private_chat_id = str(data.get("private_reply_chat_id") or "").strip()
     if private_chat_id and not re.fullmatch(r"[1-9][0-9]{0,15}", private_chat_id):
-        raise ValueError("自动导入通知私聊 ID 须填写正数 Telegram 用户 ID")
-    return MagnetImportConfig(
+        raise ValueError("自定义接收人须填写正数 Telegram 用户 ID。")
+    config = MagnetImportConfig(
+        monitor_account=monitor_account,
+        monitor_session_name=monitor_session_name,
         manual_only=bool(data.get("manual_only", defaults.manual_only)),
         manual_commands=_commands("manual_commands"),
         manual_mention_commands=_commands("manual_mention_commands"),
@@ -1112,21 +1149,21 @@ def magnet_import_config_from_dict(data: Any) -> MagnetImportConfig:
         # 也不能关掉「跳过重复」。两个开关从面板移除，这里固定成唯一正确取值。
         update_existing=False,
         skip_duplicates=True,
-        auto_reply_private_chat_id=private_chat_id,
+        private_replies=bool(data.get("private_replies", defaults.private_replies)),
+        private_reply_recipient=recipient,
+        private_reply_chat_id=private_chat_id,
         reply_text=_text("reply_text"),
         manual_success_text=_text("manual_success_text"),
-        reply_denied_text=_text("reply_denied_text"),
-        reply_need_reply_text=_text("reply_need_reply_text"),
-        reply_not_csv_text=_text("reply_not_csv_text"),
-        reply_duplicate_text=_text("reply_duplicate_text"),
-        reply_oversized_text=_text("reply_oversized_text"),
-        reply_missing_credentials_text=_text("reply_missing_credentials_text"),
-        reply_failed_text=_text("reply_failed_text"),
         download_dir=str(data.get("download_dir") or defaults.download_dir).strip(),
         download_retries=_int("download_retries", 1, 20),
         import_timeout_seconds=max(30.0, min(7200.0, timeout)),
         state_store=str(data.get("state_store") or defaults.state_store).strip(),
     )
+    if config.private_replies and config.private_reply_recipient_id is None:
+        if config.private_reply_recipient == "custom":
+            raise ValueError("请填写自定义接收人的 Telegram 用户 ID。")
+        raise ValueError("请填写唯一的手动指令用户 ID，或选择自定义 ID。")
+    return config
 
 
 def _cron_or_default(value: Any, default: str) -> str:

@@ -1,3 +1,5 @@
+from types import SimpleNamespace
+
 import httpx
 import pytest
 
@@ -94,3 +96,28 @@ def test_existing_lookup_uses_primed_index(monkeypatch):
     assert lookup("ssis-932", bit) is True
     assert lookup("SSIS-932", other) is False
     assert lookup("ABP-975", other) is False
+
+
+def test_existing_lookup_discards_partial_index_when_budget_expires(monkeypatch):
+    magnet = "ed2k://|file|test.mp4|1|0123456789ABCDEF0123456789ABCDEF|/"
+    pages = []
+    clock = [0.0]
+
+    def handler(request):
+        if request.url.path == "/api/auth/login":
+            return httpx.Response(200, json={"success": True})
+        pages.append(request.url.params["page"])
+        clock[0] = 2.0
+        return httpx.Response(200, json={"data": {"total": 2, "total_pages": 2, "data": [
+            {"code": "TEST-123", "source_site": "ltx", "magnets": [magnet]},
+        ]}})
+
+    def client_for(*args, **kwargs):
+        return httpx.Client(transport=httpx.MockTransport(handler), **kwargs)
+
+    monkeypatch.setattr(api.netproxy, "client_for", client_for)
+    monkeypatch.setattr(api, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+    with api.ExistingLookup("http://momo", "user", "secret") as lookup:
+        assert lookup.prime(page_size=1, max_records=10, deadline=1.0) is None
+        assert lookup("TEST-123", magnet) is False
+    assert pages == ["1"]

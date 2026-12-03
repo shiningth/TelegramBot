@@ -3,6 +3,7 @@ from __future__ import annotations
 import csv
 from pathlib import Path
 
+from telegram_bot.shared import csv_prepare
 from telegram_bot.shared.csv_prepare import first_link, prepare_csv
 
 HEADER = ["code", "magnets", "magnet_hash", "source_site"]
@@ -62,13 +63,22 @@ def test_bt_rows_still_precheck_by_fingerprint(tmp_path: Path) -> None:
     assert result.rows == 1 and result.normalized == 0
 
 
-def test_clean_csv_is_uploaded_as_is(tmp_path: Path) -> None:
+def test_clean_csv_is_read_once_and_uploaded_as_is(tmp_path: Path, monkeypatch) -> None:
     path = write_csv(
         tmp_path / "in.csv",
         [["ABP-975", f'["{ED2K_A}"]', "0123456789abcdef0123456789abcdef", "ltx"]],
     )
+    opens = []
+    open_text = csv_prepare._open_text
+
+    def track_open(csv_path):
+        opens.append(csv_path)
+        return open_text(csv_path)
+
+    monkeypatch.setattr(csv_prepare, "_open_text", track_open)
     result = prepare_csv(path)
 
+    assert opens == [path]
     assert result.normalized == 0
     assert result.path == path
     assert result.rows == 1
@@ -122,6 +132,21 @@ def test_in_file_duplicates_keep_first(tmp_path: Path) -> None:
 
     assert result.duplicated == 1
     assert len(read_rows(result.path)) == 1
+
+
+def test_file_duplicates_are_scoped_by_source(tmp_path: Path) -> None:
+    path = write_csv(
+        tmp_path / "mixed.csv",
+        [
+            ["ABP-975", f'["{ED2K_A}"]', "ltx-post", "ltx"],
+            ["ABP-975", f'["{ED2K_A}"]', "other-post", "agaghhh"],
+        ],
+    )
+    result = prepare_csv(path)
+
+    assert result.rows == 2
+    assert result.duplicated == 0
+    assert result.path == path
 
 
 def test_precheck_failure_falls_back_to_import(tmp_path: Path) -> None:

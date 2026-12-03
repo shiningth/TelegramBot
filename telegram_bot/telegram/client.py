@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import sqlite3
 from collections import deque
 from collections.abc import AsyncIterator
+from contextlib import closing, suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Awaitable, Callable
@@ -94,10 +96,18 @@ class ProgrammaticMessageTracker:
 
 
 class TelegramAdapter:
-    def __init__(self, config: TelegramConfig, project_root: Path, callback: MessageCallback) -> None:
+    def __init__(
+        self,
+        config: TelegramConfig,
+        project_root: Path,
+        callback: MessageCallback,
+        *,
+        existing_user_session: bool = False,
+    ) -> None:
         self.config = config
         self.project_root = project_root
         self.callback = callback
+        self.existing_user_session = existing_user_session
         self._connection_lock = asyncio.Lock()
         self.client: Any | None = None
         self._programmatic_messages = ProgrammaticMessageTracker()
@@ -164,14 +174,24 @@ class TelegramAdapter:
             name = session_path.name.removesuffix(".session")
             session_path = session_path.with_name(f"{name}.bot-{bot_id}.session")
 
+        session: Any = str(session_path)
+        if self.existing_user_session:
+            try:
+                session = _read_user_session(session_path.with_name(f"{session_path.name}.session"))
+            except (OSError, sqlite3.Error, ValueError) as exc:
+                self.last_error = f"无法读取个人会话 {self.config.session_name}，请先在「用户会话」中登录。"
+                logger.warning("%s (%s)", self.last_error, type(exc).__name__)
+                return
         client = TelegramClient(
-            str(session_path),
+            session,
             self.config.api_id,
             self.config.api_hash,
             proxy=netproxy.telethon_proxy(),
         )
         try:
-            if bot_id is None:
+            if self.existing_user_session:
+                await client.connect()
+            elif bot_id is None:
                 await client.start()
             else:
                 await client.start(bot_token=bot_token)
@@ -180,6 +200,10 @@ class TelegramAdapter:
             await client.disconnect()
             raise
 
+        if self.existing_user_session and (me is None or getattr(me, "bot", False)):
+            self.last_error = "所选会话须登录个人 Telegram 账号。"
+            await client.disconnect()
+            return
         if bot_id is not None and (not getattr(me, "bot", False) or getattr(me, "id", None) != bot_id):
             self.last_error = "Telegram 会话与配置的 Bot 身份不一致"
             logger.error(self.last_error)
@@ -194,9 +218,10 @@ class TelegramAdapter:
         async def _on_message(event: Any) -> None:
             await self._handle_monitored_event(event, "message")
 
-        @client.on(events.MessageEdited)
-        async def _on_message_edited(event: Any) -> None:
-            await self._handle_monitored_event(event, "edited message")
+        if not self.existing_user_session:
+            @client.on(events.MessageEdited)
+            async def _on_message_edited(event: Any) -> None:
+                await self._handle_monitored_event(event, "edited message")
 
         self.username = str(getattr(me, "username", "") or "")
         self.connected = True
@@ -204,7 +229,8 @@ class TelegramAdapter:
 
     async def _handle_monitored_event(self, event: Any, event_name: str) -> None:
         if self._should_monitor(event):
-            self._log_monitored_message(event, event_name)
+            if not self.existing_user_session:
+                self._log_monitored_message(event, event_name)
             await self.callback(event)
 
     async def stop(self) -> None:
@@ -396,6 +422,52 @@ class TelegramAdapter:
             has_media,
             text,
         )
+
+
+def _read_user_session(path: Path) -> Any:
+    from telethon.crypto import AuthKey
+    from telethon.sessions import MemorySession
+
+    uri = f"{path.resolve().as_uri()}?mode=ro"
+    with closing(sqlite3.connect(uri, uri=True)) as database:
+        row = database.execute(
+            "SELECT dc_id, server_address, port, auth_key FROM sessions WHERE auth_key IS NOT NULL LIMIT 1"
+        ).fetchone()
+    if not row or not row[3]:
+        raise ValueError("Saved Telegram session has no authorization")
+    session = MemorySession()
+    session.set_dc(row[0], row[1], row[2])
+    session.auth_key = AuthKey(data=row[3])
+    return session
+
+
+async def probe_session_account_type(path: Path, api_id: int, api_hash: str) -> str:
+    """Identify an existing session without receiving updates or modifying its file."""
+    from telethon import TelegramClient
+
+    try:
+        session = _read_user_session(path)
+    except ValueError:
+        return "unauthorized"
+    except (OSError, sqlite3.Error):
+        return "unknown"
+    client = TelegramClient(
+        session, api_id, api_hash, proxy=netproxy.telethon_proxy(), receive_updates=False,
+        timeout=5, request_retries=0, connection_retries=0,
+    )
+    try:
+        async with asyncio.timeout(6):
+            await client.connect()
+            account = await client.get_me()
+    except Exception as exc:
+        logger.debug("Could not identify Telegram session %s: %s", path.name, type(exc).__name__)
+        return "unknown"
+    finally:
+        with suppress(Exception):
+            await client.disconnect()
+    if account is None:
+        return "unauthorized"
+    return "bot" if account.bot else "personal"
 
 
 def _preview_message_text(message: Any, limit: int = 240) -> str:

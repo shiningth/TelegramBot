@@ -2,22 +2,29 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import csv
 import json
 import logging
 import re
 import shutil
 import threading
 import time
-from dataclasses import asdict
+from dataclasses import asdict, replace
+from datetime import datetime, timedelta, timezone
+from functools import partial
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Awaitable, Callable
 
-from telegram_bot.config import MagnetImportConfig, magnet_import_config_from_dict
+from telegram_bot.config import (
+    MagnetImportConfig,
+    magnet_import_config_from_dict,
+    migrate_magnet_import_private_replies,
+    write_json_atomic,
+)
 from telegram_bot.shared.contracts import HandlerResult
-from telegram_bot.shared.csv_prepare import prepare_csv
+from telegram_bot.shared.csv_prepare import PrepareResult, prepare_csv
 from telegram_bot.shared.magnetboard_api import ExistingLookup, import_csv_sync, summarize_import_result
 from telegram_bot.shared.telegram_download import document_name, document_size, download_document_resumable
+from telegram_bot.telegram.client import TelegramAdapter
 
 from .base import ModuleCard
 
@@ -25,31 +32,10 @@ logger = logging.getLogger(__name__)
 
 Importer = Callable[..., dict[str, Any]]
 _STATE_LIMIT = 200
-# 某来源超过这么多条就不再整表拉索引：建索引要几十分钟、也不现实，
-# 直接跳过客户端预检，交 momo 导入任务按 (magnet_hash, source_site) 唯一键判重。
-_PRECHECK_MAX_RECORDS = 20000
-
-
-def _csv_source_sites(path: Path) -> list[str]:
-    """读出 CSV 里出现的 source_site（去重保序，最多 10 个）。
-
-    用来决定给哪些来源建预检索引；没有 source_site 列就返回空（不预检，交 momo 判重）。
-    """
-    sites: list[str] = []
-    try:
-        with path.open("r", encoding="utf-8-sig", newline="") as handle:
-            reader = csv.DictReader(handle)
-            if not reader.fieldnames or "source_site" not in reader.fieldnames:
-                return []
-            for row in reader:
-                site = str(row.get("source_site") or "").strip()
-                if site and site not in sites:
-                    sites.append(site)
-                    if len(sites) >= 10:
-                        break
-    except OSError:
-        return []
-    return sites
+_BEIJING = timezone(timedelta(hours=8))
+_PRECHECK_MAX_RECORDS = 20_000
+_PRECHECK_MAX_SITES = 10
+_PRECHECK_BUDGET_SECONDS = 15.0
 _FIELD_PATTERN = re.compile(r"\{([A-Za-z_][A-Za-z0-9_]*)\}")
 _MENTION_PATTERN = re.compile(r"^@([A-Za-z0-9_]+)\s+(\S.*)$", re.S)
 
@@ -71,15 +57,6 @@ def _is_command(value: str, candidates: list[str]) -> bool:
     return any(target == str(item).strip().casefold() for item in candidates if str(item).strip())
 
 
-def human_size(size: int) -> str:
-    value = float(max(0, int(size)))
-    for unit in ("B", "KB", "MB", "GB"):
-        if value < 1024 or unit == "GB":
-            return f"{value:.0f} {unit}" if unit == "B" else f"{value:.1f} {unit}"
-        value /= 1024
-    return f"{value:.1f} GB"
-
-
 class MagnetImportModule:
     """监听指定群/用户发送的 CSV，下载后导入 MagnetBoard 并回复。"""
 
@@ -99,6 +76,11 @@ class MagnetImportModule:
         self._sleep = sleep
         self._lock = asyncio.Lock()
         self._state_lock = threading.RLock()
+        self._monitor_lock = asyncio.Lock()
+        self._running = False
+        self._primary_telegram: TelegramAdapter | None = None
+        self._personal_monitor: TelegramAdapter | None = None
+        self._monitor_detail = ""
         self._tasks: set[asyncio.Task] = set()
         self._in_progress: set[str] = set()
         self._state = self._load_state()
@@ -107,27 +89,77 @@ class MagnetImportModule:
 
     async def start(self) -> None:
         self._clean_download_dir()
+        self._running = True
         self.card.status = "running"
+        await self.refresh_personal_monitor()
 
     async def stop(self) -> None:
+        self._running = False
         for task in list(self._tasks):
             task.cancel()
         if self._tasks:
             await asyncio.gather(*self._tasks, return_exceptions=True)
+        await self.refresh_personal_monitor()
         self.card.status = "stopped"
+
+    def set_telegram_adapter(self, adapter: TelegramAdapter) -> None:
+        self._primary_telegram = adapter
+
+    async def refresh_personal_monitor(self, *, force: bool = False) -> None:
+        async with self._monitor_lock:
+            primary = self._primary_telegram
+            config = self.config
+            desired = None
+            use_personal = self._running and config.monitor_account == "personal"
+            if use_personal and primary is not None and primary.config.enabled:
+                desired = replace(
+                    primary.config, bot_token="", session_name=config.monitor_session_name,
+                    monitor_all=False, monitored_groups=list(config.watch_chats),
+                )
+            monitor = self._personal_monitor
+            if desired is not None and monitor and monitor.connected and not force:
+                if replace(monitor.config, monitored_groups=desired.monitored_groups) == desired:
+                    monitor.config.monitored_groups = desired.monitored_groups
+                    return
+            self._personal_monitor = None
+            if monitor is not None:
+                await monitor.stop()
+            self._monitor_detail = "请先启用 Telegram 服务。" if use_personal and desired is None else ""
+            if desired is not None:
+                monitor = TelegramAdapter(
+                    desired, self.project_root, self._on_personal_message, existing_user_session=True,
+                )
+                self._personal_monitor = monitor
+                try:
+                    await asyncio.wait_for(monitor.start(), timeout=15)
+                    self._monitor_detail = monitor.last_error
+                except Exception as exc:
+                    self._monitor_detail = f"个人会话连接失败（{type(exc).__name__}）。"
+                    logger.warning("CSV 个人监控连接失败: %s", type(exc).__name__)
+            self.card.metrics = self._metrics()
+
+    async def _on_personal_message(self, event: Any) -> None:
+        monitor = self._personal_monitor
+        if self._running and monitor is not None and monitor.client is getattr(event, "client", None):
+            await self.handle_message(event, account="personal")
 
     async def wait_idle(self) -> None:
         while self._tasks:
             await asyncio.gather(*list(self._tasks), return_exceptions=True)
 
-    async def handle_message(self, event: Any) -> HandlerResult:
-        if "MessageEdited" in type(event).__qualname__:
+    async def handle_message(self, event: Any, *, account: str = "bot") -> HandlerResult:
+        if self.config.monitor_account != account or "MessageEdited" in type(event).__qualname__:
             return HandlerResult.ignored(self.card.id)
         message = getattr(event, "message", event)
         chat_id = str(getattr(message, "chat_id", getattr(event, "chat_id", "")) or "")
         if chat_id not in set(self.config.watch_chats):
             return HandlerResult.ignored(self.card.id)
         client = getattr(event, "client", None)
+        primary = self._primary_telegram
+        reply_client = client if account == "bot" else (
+            primary.client if primary and primary.config.bot_token and primary.connected else None
+        )
+        notify = partial(self._reply, reply_client, chat_id, standalone=account == "personal")
         command = None
         command_label = ""
         # 手动指令在任何模式下都生效；只有没匹配到指令时，才按 manual_only 决定是否走自动导入
@@ -137,21 +169,23 @@ class MagnetImportModule:
             kind, word, target = matched
             command_label = f"@{target} {word}" if kind == "mention" else word
             if target:
-                me = await client.get_me()
-                if str(getattr(me, "username", "") or "").casefold() != target.casefold():
+                if account == "personal":
+                    username = primary.username if reply_client is not None and primary else ""
+                else:
+                    me = await client.get_me()
+                    username = str(getattr(me, "username", "") or "")
+                if username.casefold() != target.casefold():
                     return HandlerResult.ignored(self.card.id)
             if not await self._manual_allowed(client, message, chat_id):
                 if self.config.silent_denied:
                     self._note_denied(message)
                     return HandlerResult.ignored(self.card.id)
-                await self._reply(client, int(chat_id), self.config.reply_denied_text, reply_to=message.id)
+                await notify(self.config.reply_denied_text, reply_to=message.id)
                 return HandlerResult.handled(self.card.id, "manual import denied")
             command = message
             message = await command.get_reply_message()
             if message is None or str(getattr(message, "chat_id", "")) != chat_id:
-                await self._reply(
-                    client,
-                    int(chat_id),
+                await notify(
                     self.config.reply_need_reply_text,
                     reply_to=command.id,
                     command=command_label,
@@ -163,9 +197,7 @@ class MagnetImportModule:
         name = document_name(message)
         if not getattr(message, "document", None) or not name or not self._name_matches(name):
             if command is not None:
-                await self._reply(
-                    client,
-                    int(chat_id),
+                await notify(
                     self.config.reply_not_csv_text,
                     reply_to=command.id,
                     file=name,
@@ -177,9 +209,7 @@ class MagnetImportModule:
         key = f"{chat_id}:{getattr(message, 'id', '')}"
         if key in self._in_progress or key in self._state.get("processed", {}):
             if command is not None:
-                await self._reply(
-                    client,
-                    int(chat_id),
+                await notify(
                     self.config.reply_duplicate_text,
                     reply_to=command.id,
                     file=name,
@@ -189,37 +219,40 @@ class MagnetImportModule:
         size = document_size(message)
         if size > self.config.max_file_size_mb * 1024 * 1024:
             logger.warning("Magnet import skipped oversized file %s (%s bytes)", name, size)
-            self._record(key, name, "skipped", f"文件超过 {self.config.max_file_size_mb} MB")
-            if command is not None:
-                await self._reply(
-                    client,
-                    int(chat_id),
+            self._record(key, name, "skipped", f"文件超过 {self.config.max_file_size_mb} MB", message, command)
+            if command is not None or self.config.private_replies:
+                await notify(
                     self.config.reply_oversized_text,
-                    reply_to=command.id,
-                    file=name,
-                    size=human_size(size),
+                    reply_to=command.id if command is not None else None,
                     max_size=self.config.max_file_size_mb,
                 )
             return HandlerResult.handled(self.card.id, "magnet import skipped oversized file")
         if not self.config.api_username or not self.config.api_password:
             logger.warning("Magnet import skipped %s: MagnetBoard username/password not configured", name)
-            self._set_last(name, "failed", "未配置 MagnetBoard 用户名/密码")
-            if command is not None:
-                await self._reply(client, int(chat_id), self.config.reply_missing_credentials_text, reply_to=command.id)
+            self._record(key, name, "failed", "未配置 MagnetBoard 用户名/密码", message, command)
+            if command is not None or self.config.private_replies:
+                await notify(
+                    self.config.reply_missing_credentials_text,
+                    reply_to=command.id if command is not None else None,
+                )
             return HandlerResult.handled(self.card.id, "magnet import missing credentials")
 
         client = getattr(event, "client", None)
         if client is None or not hasattr(client, "iter_download"):
+            self._record(key, name, "failed", "Telegram 客户端无法下载文件", message, command)
             return HandlerResult.failed(self.card.id, "Telegram client cannot download files")
 
         self._in_progress.add(key)
-        task = asyncio.create_task(self._process(client, message, key, name, command=command))
+        task = asyncio.create_task(self._process(client, message, key, name, notify, command=command))
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
         logger.info("Magnet import queued: chat_id=%s message_id=%s file=%s size=%s", chat_id, message.id, name, size)
         return HandlerResult.handled(self.card.id, "magnet import queued", {"file": name, "size": size})
 
-    async def _process(self, client: Any, message: Any, key: str, name: str, *, command: Any = None) -> None:
+    async def _process(
+        self, client: Any, message: Any, key: str, name: str, notify: Callable[..., Awaitable[None]],
+        *, command: Any = None,
+    ) -> None:
         dest = self._download_dir() / f"{message.id}_{_safe_name(name)}"
         try:
             async with self._lock:
@@ -236,53 +269,13 @@ class MagnetImportModule:
                 logger.info("Magnet import downloaded %s (%s bytes) in %.1fs", name, size, time.monotonic() - started)
 
                 self._set_last(name, "importing", "")
-                lookup = self._existing_lookup()
-                entered_lookup = False
-                if lookup is not None and hasattr(lookup, "__enter__"):
-                    try:
-                        await asyncio.to_thread(lookup.__enter__)
-                        entered_lookup = True
-                    except Exception:
-                        # 登录不上就不预检，交给 momo 自己判重（导入不该因此中断）
-                        logger.warning("magnet import precheck login failed, skipping precheck", exc_info=True)
-                        lookup = None
-                try:
-                    if entered_lookup and lookup is not None:
-                        prime = getattr(lookup, "prime", None)
-                        if prime is not None:
-                            self._set_last(name, "importing", "读取 momo 索引…")
-                            for site in _csv_source_sites(dest):
-                                # 小站建索引、本地精确预检；大站跳过，交 momo 判重
-                                try:
-                                    total = await asyncio.to_thread(lookup.site_total, site)
-                                except Exception:
-                                    total = None
-                                if total is not None and total > _PRECHECK_MAX_RECORDS:
-                                    logger.info(
-                                        "Magnet import %s: site=%s has %s records, skip client precheck (momo dedups)",
-                                        name, site, total,
-                                    )
-                                    continue
-                                try:
-                                    rows = await asyncio.to_thread(prime, site)
-                                    logger.info("Magnet import %s: precheck index primed site=%s rows=%s", name, site, rows)
-                                except Exception:
-                                    # 建索引失败就不预检这一站，交 momo 判重（导入不该因此中断）
-                                    logger.warning(
-                                        "magnet import precheck index failed for site=%s, rely on momo dedup",
-                                        site, exc_info=True,
-                                    )
-                    prepared = await asyncio.to_thread(
-                        prepare_csv,
-                        dest,
-                        lookup=lookup,
-                        progress=self._precheck_progress(name),
-                    )
-                finally:
-                    if entered_lookup and lookup is not None and hasattr(lookup, "__exit__"):
-                        await asyncio.to_thread(lookup.__exit__, None, None, None)
-                logger.info("Magnet import precheck %s: %s", name, prepared.summary())
+                started = time.monotonic()
+                prepared = await asyncio.to_thread(self._prepare_csv, dest, name)
+                logger.info(
+                    "Magnet import prepared %s in %.1fs: %s", name, time.monotonic() - started, prepared.summary()
+                )
                 upload = prepared.path
+                started = time.monotonic()
                 try:
                     if prepared.rows == 0:
                         payload: dict[str, Any] = {
@@ -296,6 +289,7 @@ class MagnetImportModule:
                         }
                         logger.info("Magnet import %s: all rows already exist in momo, nothing uploaded", name)
                     else:
+                        self._set_last(name, "importing", "提交 CSV 并等待 momo 导入…")
                         payload = await asyncio.to_thread(
                             self._importer,
                             self.config.api_base_url,
@@ -314,44 +308,41 @@ class MagnetImportModule:
                         except OSError:
                             logger.warning("Failed to remove prepared CSV %s", upload, exc_info=True)
                 summary = summarize_import_result(payload)
-                logger.info("Magnet import finished %s: %s", name, summary)
-                self._record(key, name, "imported", summary)
+                logger.info("Magnet import finished %s in %.1fs: %s", name, time.monotonic() - started, summary)
+                stats = payload.get("data") if isinstance(payload.get("data"), dict) else {}
+                values = self._stat_values(
+                    stats, name,
+                    {
+                        "total": prepared.total,
+                        "valid": prepared.rows,
+                        "dupes": prepared.duplicated,
+                        "invalid": prepared.invalid,
+                        "existing": prepared.existing,
+                        "normalized": prepared.normalized,
+                    },
+                )
+                counts = {key: values[key] for key in ("total", "imported", "skipped", "updated", "errors")}
+                if prepared.rows and isinstance(counts["skipped"], int):
+                    counts["skipped"] += prepared.already_known
+                self._record(key, name, "imported", summary, message, command, counts=counts)
 
-            stats = payload.get("data") if isinstance(payload.get("data"), dict) else {}
             template = self.config.manual_success_text if command is not None else self.config.reply_text
             if template.strip():
-                private_chat_id = self.config.auto_reply_private_chat_id if command is None else ""
-                reply_to = None if private_chat_id else (command.id if command is not None else message.id)
-                await self._reply(
-                    client,
-                    private_chat_id or message.chat_id,
+                await notify(
                     template,
-                    reply_to=reply_to,
-                    **self._stat_values(
-                        stats,
-                        name,
-                        {
-                            "total": prepared.total,
-                            "valid": prepared.rows,
-                            "dupes": prepared.duplicated,
-                            "invalid": prepared.invalid,
-                            "existing": prepared.existing,
-                            "normalized": prepared.normalized,
-                        },
-                    ),
+                    reply_to=command.id if command is not None else message.id,
+                    **values,
                 )
         except asyncio.CancelledError:
-            self._set_last(name, "cancelled", "服务停止，任务已取消")
+            self._record(key, name, "cancelled", "服务停止，任务已取消", message, command)
             raise
         except Exception as exc:
             logger.exception("Magnet import failed for %s", name)
-            self._set_last(name, "failed", str(exc)[:300])
-            if command is not None:
-                await self._reply(
-                    client,
-                    message.chat_id,
+            self._record(key, name, "failed", str(exc)[:300], message, command)
+            if command is not None or self.config.private_replies:
+                await notify(
                     self.config.reply_failed_text,
-                    reply_to=command.id,
+                    reply_to=command.id if command is not None else None,
                     file=name,
                 )
         finally:
@@ -370,6 +361,7 @@ class MagnetImportModule:
         # 后台不回显密码，留空表示保持原值
         if not str(data.get("api_password") or ""):
             data.pop("api_password", None)
+        data = migrate_magnet_import_private_replies(data)
         self.config = magnet_import_config_from_dict({**asdict(self.config), **data})
         self._sync_card_config()
 
@@ -414,7 +406,44 @@ class MagnetImportModule:
             self.config.api_username,
             self.config.api_password,
             source_site="ltx",
+            timeout=5.0,
         )
+
+    def _prepare_csv(self, path: Path, name: str) -> PrepareResult:
+        lookup = self._existing_lookup()
+        progress = self._precheck_progress(name)
+        if not isinstance(lookup, ExistingLookup):
+            return prepare_csv(path, lookup=lookup, progress=progress)
+
+        def prime_sites(sites: list[str]) -> set[str]:
+            self._set_last(name, "importing", "读取 momo 索引…")
+            deadline = time.monotonic() + _PRECHECK_BUDGET_SECONDS
+            try:
+                lookup.open()
+            except Exception:
+                logger.warning("magnet import precheck login failed, skipping precheck", exc_info=True)
+                return set()
+
+            indexed: set[str] = set()
+            for site in sites[:_PRECHECK_MAX_SITES]:
+                if time.monotonic() >= deadline:
+                    break
+                try:
+                    rows = lookup.prime(site, max_records=_PRECHECK_MAX_RECORDS, deadline=deadline)
+                except Exception:
+                    logger.warning("magnet import precheck failed for site=%s, rely on momo dedup", site, exc_info=True)
+                    continue
+                if rows is not None:
+                    indexed.add(site)
+                else:
+                    logger.info("Magnet import %s: skipping client precheck for site=%s", name, site)
+            return indexed
+
+        try:
+            # 索引查询在内存里完成，逐行创建线程任务的开销反而更高。
+            return prepare_csv(path, lookup=lookup, prime_sites=prime_sites, workers=1, progress=progress)
+        finally:
+            lookup.close()
 
     def _precheck_progress(self, name: str) -> Any:
         """给 prepare_csv 的进度回调：把「预检 314/2550」写到面板状态里（限流 3 秒）。"""
@@ -455,11 +484,26 @@ class MagnetImportModule:
             values.update({key: value for key, value in extra.items() if key in values})
         return values
 
-    async def _reply(self, client: Any, chat_id: Any, template: str, *, reply_to: Any, **values: Any) -> None:
-        """按模板回一条消息；模板为空则跳过，占位符缺失时原样保留。"""
+    async def _reply(
+        self, client: Any, chat_id: Any, template: str, *, reply_to: Any,
+        standalone: bool = False, **values: Any,
+    ) -> None:
+        """发送导入通知。私聊模式下取消群消息引用。"""
         text = render_reply(template, **values).strip()
         if not text:
             return
+        if client is None:
+            logger.warning("CSV 导入通知未发送：主 Telegram Bot 未连接")
+            return
+        if self.config.private_replies:
+            recipient = self.config.private_reply_recipient_id
+            if recipient is None:
+                logger.warning("Could not send magnet import private reply: no recipient configured")
+                return
+            chat_id = recipient
+            standalone = True
+        if standalone:
+            reply_to = None
         try:
             await client.send_message(int(chat_id), text, reply_to=reply_to)
         except Exception:
@@ -528,29 +572,59 @@ class MagnetImportModule:
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
-            return {"processed": {}, "imported": 0}
+            return {"processed": {}, "history": [], "imported": 0}
         if not isinstance(data, dict) or not isinstance(data.get("processed"), dict):
-            return {"processed": {}, "imported": 0}
+            return {"processed": {}, "history": [], "imported": 0}
+        if not isinstance(data.get("history"), list):
+            history = [
+                row.copy() for row in data["processed"].values() if isinstance(row, dict)
+            ]
+            last = data.get("last")
+            if isinstance(last, dict) and last.get("status") in {"imported", "skipped", "failed", "cancelled"}:
+                if history and all(history[-1].get(field) == last.get(field) for field in ("file", "status", "at")):
+                    history[-1].update(last)
+                else:
+                    history.append(last.copy())
+            data["history"] = history[-_STATE_LIMIT:]
         return data
 
     def _save_state(self) -> None:
-        path = self._resolve(self.config.state_store)
         try:
             with self._state_lock:
-                payload = json.dumps(self._state, ensure_ascii=False, indent=2)
-            path.parent.mkdir(parents=True, exist_ok=True)
-            tmp = path.with_name(path.name + ".tmp")
-            tmp.write_text(payload, encoding="utf-8")
-            tmp.replace(path)
+                write_json_atomic(self._resolve(self.config.state_store), self._state)
         except OSError:
             logger.warning("Failed to save magnet import state", exc_info=True)
 
+    def import_history(self) -> list[dict[str, Any]]:
+        with self._state_lock:
+            return list(reversed(self._state["history"]))
+
+    def update_import_history(self, action: str) -> None:
+        with self._state_lock:
+            state = dict(self._state)
+            if action == "reset-dedup":
+                state["processed"] = {}
+            elif action == "clear":
+                state["history"] = []
+                state.pop("last", None)
+            else:
+                raise ValueError("未知的导入记录操作。")
+            write_json_atomic(self._resolve(self.config.state_store), state)
+            self._state = state
+            self.card.metrics = self._metrics()
+
     def _metrics(self) -> dict[str, Any]:
         with self._state_lock:
+            monitor = self._personal_monitor if self.config.monitor_account == "personal" else self._primary_telegram
+            history = self._state["history"]
+            latest = history[-1] if history else {}
             return {
                 "imported": int(self._state.get("imported", 0)),
                 "denied": int(self._state.get("denied", 0)),
                 "last": dict(self._state.get("last") or {}),
+                "last_result": {key: latest[key] for key in ("at", "file", "status") if key in latest},
+                "monitor_connected": bool(monitor and monitor.connected),
+                "monitor_detail": self._monitor_detail if self.config.monitor_account == "personal" else "",
             }
 
     def _note_denied(self, message: Any) -> None:
@@ -568,22 +642,46 @@ class MagnetImportModule:
         self._save_state()
 
     def _set_last(self, name: str, status: str, detail: str) -> None:
-        last = {"file": name, "status": status, "detail": detail, "at": time.strftime("%Y-%m-%d %H:%M:%S")}
+        last = {"file": name, "status": status, "detail": detail, "at": _now_beijing()}
         with self._state_lock:
             self._state["last"] = last
             self.card.metrics = self._metrics()
         if status not in {"downloading", "importing"}:
             self._save_state()
 
-    def _record(self, key: str, name: str, status: str, detail: str) -> None:
+    def _record(
+        self, key: str, name: str, status: str, detail: str, message: Any, command: Any,
+        *, counts: dict[str, Any] | None = None,
+    ) -> None:
+        last = {"file": name, "status": status, "detail": detail, "at": _now_beijing()}
+        sender = getattr(message, "sender", None)
+        sender_name = " ".join(filter(None, (getattr(sender, "first_name", None), getattr(sender, "last_name", None))))
+        entry = {
+            **last,
+            "source": "manual" if command is not None else "automatic",
+            "sender_name": sender_name or getattr(sender, "title", "") or "",
+            "sender_username": getattr(sender, "username", "") or "",
+            "sender_id": getattr(message, "sender_id", None),
+        }
+        if counts is not None:
+            entry["counts"] = counts
         with self._state_lock:
-            processed = self._state.setdefault("processed", {})
-            processed[key] = {"file": name, "status": status, "at": time.strftime("%Y-%m-%d %H:%M:%S")}
-            while len(processed) > _STATE_LIMIT:
-                processed.pop(next(iter(processed)))
+            if status in {"imported", "skipped"}:
+                processed = self._state["processed"]
+                processed[key] = {"file": name, "status": status, "at": last["at"]}
+                while len(processed) > _STATE_LIMIT:
+                    processed.pop(next(iter(processed)))
             if status == "imported":
                 self._state["imported"] = int(self._state.get("imported", 0)) + 1
-            self._set_last(name, status, detail)
+            self._state["history"].append(entry)
+            del self._state["history"][:-_STATE_LIMIT]
+            self._state["last"] = last
+            self.card.metrics = self._metrics()
+            self._save_state()
+
+
+def _now_beijing() -> str:
+    return datetime.now(_BEIJING).strftime("%Y-%m-%d %H:%M:%S")
 
 
 async def _refetch(client: Any, message: Any) -> Any:

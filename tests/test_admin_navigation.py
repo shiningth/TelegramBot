@@ -108,6 +108,31 @@ def test_user_profile_admin_view_has_navigation_config_and_privacy_copy() -> Non
     assert "命令会原地改为“分析中”" in index_html
 
 
+def test_momo_modules_share_one_admin_view_with_configuration_dialogs() -> None:
+    static = ROOT / "telegram_bot/admin/static"
+    app_js = (static / "app.js").read_text(encoding="utf-8")
+    index_html = (static / "index.html").read_text(encoding="utf-8")
+    views = _module_view_map(app_js)
+    start = index_html.index('id="moduleMagnetImport"')
+    end = index_html.index('id="moduleQuote"', start)
+    momo = index_html[start:end]
+
+    assert "moduleMagnetExport" not in index_html
+    assert index_html.count('data-view="moduleMagnetImport"') == 1
+    assert set(re.findall(r'data-momo-config="([^"]+)"', momo)) == {"magnet_import", "ltx_watch", "magnet_export"}
+    assert set(re.findall(r'data-momo-tile="([^"]+)"', momo)) == {
+        "magnet_import", "ltx_watch", "magnet_export", "recent",
+    }
+    assert momo.count('class="momo-order-handle"') == 4
+    for module_id, dialog in (
+        ("magnet_import", "magnetImportDialog"),
+        ("ltx_watch", "ltxWatchDialog"),
+        ("magnet_export", "magnetExportDialog"),
+    ):
+        assert views[module_id] == "moduleMagnetImport"
+        assert f'<dialog id="{dialog}"' in momo
+
+
 def test_ai_provider_forms_offer_chat_completions_channel() -> None:
     index_html = (ROOT / "telegram_bot" / "admin" / "static" / "index.html").read_text(encoding="utf-8")
 

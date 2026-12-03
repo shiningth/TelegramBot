@@ -12,8 +12,8 @@
     <link rel="icon" href="/assets/favicon-32.png" sizes="32x32" type="image/png" />
     <link rel="apple-touch-icon" href="/assets/apple-touch-icon.png" sizes="180x180" />
     <link rel="manifest" href="/manifest.webmanifest" />
-    <link rel="stylesheet" href="/styles.css?v=20261128b" />
-    <link rel="stylesheet" href="/theme.css?v=20261202b" />
+    <link rel="stylesheet" href="/styles.css?v=20261203g" />
+    <link rel="stylesheet" href="/theme.css?v=20261203f" />
   </head>
   <body>
     <aside class="sidebar">
@@ -43,7 +43,6 @@
             <button class="sub-nav-item" data-view="moduleCheckin" hidden><span class="nav-ico" data-icon="checkin"></span><span>自动签到</span></button>
             <button class="sub-nav-item" data-view="moduleAutoForward" hidden><span class="nav-ico" data-icon="auto_forward"></span><span>自动转发</span></button>
             <button class="sub-nav-item" data-view="moduleMagnetImport" hidden><span class="nav-ico" data-icon="magnet_import"></span><span>磁力数据导入(momo专用)</span></button>
-            <button class="sub-nav-item" data-view="moduleMagnetExport" hidden><span class="nav-ico" data-icon="magnet_import"></span><span>MOMO CSV 定时群发</span></button>
             <button class="sub-nav-item" data-view="moduleQuote" hidden><span class="nav-ico" data-icon="quote"></span><span>语录贴纸</span></button>
             <button class="sub-nav-item" data-view="moduleChatGames" hidden><span class="nav-ico" data-icon="chat_games"></span><span>聊天小游戏</span></button>
           </div>
@@ -491,192 +490,351 @@
       </section>
 
       <section id="moduleMagnetImport" class="view">
-        <section class="panel ai-config-panel">
-          <div class="panel-head">
-            <div>
-              <h2>磁力数据导入(momo专用)</h2>
-              <p class="hint">两条通路共用同一套 momo 连接与排重设置：<strong>LTX 频道自动采集</strong>（ed2k → 外部资源 / LTX破解）与<strong>群内 CSV 手动导入</strong>。ID 由 momo 本机分配，仅入库，不自动推送。</p>
-            </div>
+        <p id="momoOrderHint" class="hint momo-order-hint">拖动右上角手柄排序，也可依次点选两个手柄交换位置。</p>
+        <span id="momoOrderStatus" class="momo-order-status" role="status"></span>
+        <div id="momoWorkspace" class="momo-workspace">
+          <div class="momo-tile" data-momo-tile="magnet_import">
+            <button class="momo-order-handle" type="button" aria-label="调整群聊 CSV 导入的位置"
+                    aria-describedby="momoOrderHint" aria-pressed="false" title="拖拽或点击排序">
+              <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+                <circle cx="5.5" cy="4" r="1"/><circle cx="10.5" cy="4" r="1"/>
+                <circle cx="5.5" cy="8" r="1"/><circle cx="10.5" cy="8" r="1"/>
+                <circle cx="5.5" cy="12" r="1"/><circle cx="10.5" cy="12" r="1"/>
+              </svg>
+            </button>
+            <button type="button" class="momo-task-card" data-momo-config="magnet_import" aria-haspopup="dialog">
+              <span class="momo-task-head">
+                <span class="momo-task-icon" data-icon="magnet_import" aria-hidden="true"></span>
+                <strong>群聊 CSV 导入</strong>
+                <span id="magnetImportModuleState" class="tag">模块状态</span>
+              </span>
+              <span class="momo-task-description">监听群聊文件，支持自动导入和回复指令。</span>
+              <span class="momo-task-meta">
+                <span id="magnetImportWatchCount" class="tag">监听 0 群</span>
+                <span id="magnetImportPasswordState" class="tag">密码状态</span>
+                <span id="magnetImportCount" class="tag">累计导入 0 次</span>
+              </span>
+              <span class="momo-task-action">配置导入 <span aria-hidden="true">›</span></span>
+            </button>
           </div>
-
-          <p class="section-split"><span>频道自动采集</span></p>
-          <div class="red-packet-summary">
-            <span id="ltxWatchModuleState" class="tag">模块状态</span>
-            <span id="ltxWatchDryRun" class="tag">试运行</span>
-            <span id="ltxWatchCounts" class="tag">导入 0 · 跳过 0 · 待补 0</span>
-            <span id="ltxWatchNotify" class="tag">通知未启用</span>
-            <span id="ltxWatchSession" class="tag">会话检查中</span>
+          <div class="momo-tile" data-momo-tile="ltx_watch">
+            <button class="momo-order-handle" type="button" aria-label="调整LTX 频道自动采集的位置"
+                    aria-describedby="momoOrderHint" aria-pressed="false" title="拖拽或点击排序">
+              <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+                <circle cx="5.5" cy="4" r="1"/><circle cx="10.5" cy="4" r="1"/>
+                <circle cx="5.5" cy="8" r="1"/><circle cx="10.5" cy="8" r="1"/>
+                <circle cx="5.5" cy="12" r="1"/><circle cx="10.5" cy="12" r="1"/>
+              </svg>
+            </button>
+            <button type="button" class="momo-task-card" data-momo-config="ltx_watch" aria-haspopup="dialog">
+              <span class="momo-task-head">
+                <span class="momo-task-icon" data-icon="momo_channel" aria-hidden="true"></span>
+                <strong>LTX 频道自动采集</strong>
+                <span id="ltxWatchModuleState" class="tag">模块状态</span>
+              </span>
+              <span id="ltxWatchLast" class="momo-task-description">尚未运行</span>
+              <span class="momo-task-meta"><span id="ltxWatchCounts" class="tag">导入 0 · 跳过 0 · 待补 0</span></span>
+              <span class="momo-task-action">配置采集 <span aria-hidden="true">›</span></span>
+            </button>
           </div>
-          <p id="ltxWatchLast" class="hint">尚未运行</p>
-          <p class="hint hint-strong"><strong>第一次用要先登录采集会话：</strong>去「系统设置 → 用户会话」，手机号填自己的、会话名填 <code>ltx_user</code>。登录前请先到「功能模块」页，把「频道自动导入」卡片右上角的开关关掉，登录成功后再打开——会话文件被两个程序同时打开会报 <code>database is locked</code>。</p>
-          <form id="ltxWatchSettingsForm" class="setting-form ai-setting-form magnet-form">
-            <div class="field-row cols-2">
-              <label class="inline-setting check-row"><span>试运行</span><input name="dry_run" type="checkbox"></label>
-              <label class="inline-setting check-row"><span>抓取封面与演员</span><input name="fetch_metadata" type="checkbox"></label>
-              <p class="hint wide-field">试运行只解析不写 momo；元数据开关控制是否抓封面与演员。</p>
-            </div>
-            <div class="field-row cols-2">
-              <label class="stacked"><span>监控频道</span><input name="channel" type="text" placeholder="用户名或数字 ID（-100…），不带 @"></label>
-              <label class="stacked"><span>轮询间隔（秒）</span><input name="poll_interval_seconds" type="number" min="60" max="3600" step="60"></label>
-            </div>
-            <div class="field-row cols-2">
-              <label class="stacked"><span>首次最多回溯条数</span><input name="max_initial_messages" type="number" min="20" max="50000" step="100"></label>
-              <label class="stacked"><span>待补记录保留天数</span><input name="max_pending_days" type="number" min="1" max="90" step="1"></label>
-            </div>
-            <div class="field-row cols-2">
-              <label class="stacked"><span>JavDB 重试次数</span><input name="metadata_retries" type="number" min="0" max="5" step="1"></label>
-              <label class="stacked"><span>JavDB 请求间隔（秒）</span><input name="metadata_delay_seconds" type="number" min="0" max="120" step="1"></label>
-            </div>
-            <label class="stacked"><span>FlareSolverr 地址（可选，用于过 Cloudflare）</span><input name="metadata_flaresolverr" type="text" placeholder="http://192.0.2.10:8191"></label>
-            <div class="field-row cols-2">
-              <label class="inline-setting check-row"><span>首次运行回扫全部历史</span><input name="initial_full_scan" type="checkbox"></label>
-              <label class="inline-setting check-row"><span>允许 FC2 写入 LTX破解（不补封面/演员）</span><input name="fc2_import" type="checkbox"></label>
-            </div>
-
-            <p class="hint wide-field section-hint"><strong>汇总通知</strong>：按 cron 定时发一条统计，默认每天 21:00。填了「接收 bot 的 Token」就由那个 bot 直接推送（和他平时的通知一致，不会被当命令回复）；不填则用采集账号发到「通知目标」（填 <code>me</code> 进收藏夹）。文案可用 <code>{imported}</code>、<code>{skipped}</code>、<code>{failed}</code>、<code>{pending}</code>、<code>{total}</code>、<code>{since}</code>、<code>{now}</code>。</p>
-            <div class="field-row cols-2">
-              <label class="inline-setting check-row wide-field"><span>启用汇总通知</span><input name="notify_enabled" type="checkbox"></label>
-            </div>
-            <div class="field-row cols-2">
-              <label class="stacked"><span>通知 cron（分 时 日 月 周）</span><input name="notify_cron" type="text" placeholder="0 21 * * *"></label>
-              <label class="stacked"><span>通知目标（未填 Token 时生效）</span><input name="notify_target" type="text" placeholder="me"></label>
-            </div>
-            <div class="field-row cols-2">
-              <label class="stacked"><span>接收用的 chat id</span><input name="notify_chat_id" type="text" placeholder="123456789"></label>
-              <label class="stacked secret-field"><span>接收 bot 的 Token（可选）</span><span class="secret-input"><input name="notify_bot_token" type="password" autocomplete="new-password" data-secret-input placeholder="留空则用你的账号发"><button type="button" class="secret-toggle" data-secret-toggle aria-pressed="false">显示</button></span></label>
-            </div>
-            <label class="stacked"><span>通知文案</span><textarea name="notify_text" rows="2" placeholder="📥 LTX 采集汇总（{since} ~ {now}）&#10;新增磁链 {imported} 条 · 跳过重复 {skipped} 条 · 失败 {failed} 条 · 待补封面 {pending} 条"></textarea></label>
-          </form>
-          <div class="ai-save-panel inline-save">
-            <button id="saveLtxWatchConfig" class="primary">保存采集配置</button>
-            <button id="testLtxNotify" type="button">发送测试通知</button>
-            <span id="ltxWatchSaveState" class="hint">保存后下一轮轮询生效。</span>
+          <div class="momo-tile" data-momo-tile="magnet_export">
+            <button class="momo-order-handle" type="button" aria-label="调整MOMO CSV 定时群发的位置"
+                    aria-describedby="momoOrderHint" aria-pressed="false" title="拖拽或点击排序">
+              <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+                <circle cx="5.5" cy="4" r="1"/><circle cx="10.5" cy="4" r="1"/>
+                <circle cx="5.5" cy="8" r="1"/><circle cx="10.5" cy="8" r="1"/>
+                <circle cx="5.5" cy="12" r="1"/><circle cx="10.5" cy="12" r="1"/>
+              </svg>
+            </button>
+            <button type="button" class="momo-task-card" data-momo-config="magnet_export" aria-haspopup="dialog">
+              <span class="momo-task-head">
+                <span class="momo-task-icon" data-icon="momo_export" aria-hidden="true"></span>
+                <strong>MOMO CSV 定时群发</strong>
+                <span id="magnetExportModuleState" class="tag">模块状态</span>
+              </span>
+              <span id="magnetExportStatus" class="momo-task-description">等待定时导出</span>
+              <span class="momo-task-meta">
+                <span id="magnetExportSchedule" class="tag">每天 21:00</span>
+                <span id="magnetExportBoardCount" class="tag">0 个板块</span>
+              </span>
+              <span class="momo-task-action">配置群发 <span aria-hidden="true">›</span></span>
+            </button>
           </div>
-          <div id="ltxWatchSamples" class="magnet-preview"></div>
-
-          <p class="section-split"><span>群内 CSV 手动导入</span></p>
-          <div class="red-packet-summary">
-            <span id="magnetImportModuleState" class="tag">模块状态</span>
-            <span id="magnetImportPasswordState" class="tag">密码状态</span>
-            <span id="magnetImportCount" class="tag">累计导入 0 次</span>
-          </div>
-          <p id="magnetImportLast" class="hint">暂无导入记录</p>
-          <div class="gif-help">
-            <span id="magnetImportMode" class="tag">导入模式</span>
-            <span id="magnetImportAuthorization" class="tag">触发权限</span>
-          </div>
-          <p id="magnetImportModeHelp" class="hint"></p>
-          <div class="magnet-form-lead">
-            <p class="hint">机器人默认只能收到 <code>/import</code> 这类英文指令和「回复它自己的消息」，收不到群里的普通文件和中文 <code>/导入</code>。所以先二选一：把它设为<strong>群管理员</strong>，或在 @BotFather 用 <code>/setprivacy</code> 关闭隐私模式（改完要把机器人移出群再邀请回来才生效）。不处理的话，自动导入永远看不到文件，手动指令也会时灵时不灵。</p>
-          </div>
-          <div class="magnet-form-lead">
-            <p class="hint">用法：右键 CSV 文件消息 → 回复 → 发送手动指令（默认 <code>/导入</code>、<code>/import</code>，也支持 <code>@机器人用户名 导入</code>）。</p>
-            <p class="hint">指令和所有回复文案都能在下面直接改，保存后即时生效，不需要改代码或重新打包。</p>
-          </div>
-          <form id="magnetImportSettingsForm" class="setting-form ai-setting-form magnet-form">
-            <div class="field-row cols-2">
-              <label class="inline-setting check-row"><span>仅手动导入（上传 CSV 不自动处理）</span><input name="manual_only" type="checkbox"></label>
-              <label class="inline-setting check-row"><span>非授权用户静默忽略（别人发指令、@机器人 都不回复）</span><input name="silent_denied" type="checkbox"></label>
-            </div>
-            <div class="field-row cols-2">
-              <label class="stacked"><span>监听群 ID（每行一个）</span><textarea name="watch_chats" rows="2" placeholder="-1000000000002"></textarea></label>
-              <label class="stacked"><span>授权用户名（不带 @，每行一个）</span><textarea name="sender_usernames" rows="2" placeholder="example_sender"></textarea></label>
-            </div>
-            <div class="field-row cols-2">
-              <label class="stacked"><span>授权用户 ID（每行一个）</span><textarea name="sender_ids" rows="2"></textarea></label>
-              <label class="stacked"><span>文件名正则</span><input name="file_name_pattern" type="text" placeholder="^x1080x.*\.csv$"></label>
-            </div>
-            <div class="field-row cols-2">
-              <label class="stacked wide-field"><span>手动指令只允许这些用户 ID（每行一个；留空＝只有群主）</span><textarea name="manual_owner_ids" rows="2" placeholder="123456789"></textarea></label>
-            </div>
-            <div class="magnet-form-lead">
-              <p class="hint">「授权用户名 / 授权用户 ID」只决定<strong>自动导入</strong>收谁的文件，不能手动触发。手动指令（回复 CSV 发 <code>/导入</code>）只认上面的「手动指令只允许」；那里留空时只认群主，管理员和授权用户都不行。</p>
-              <p class="hint">勾选「非授权用户静默忽略」后，其他人发指令、<code>@机器人 导入</code> 都不会有任何回复，只在「拦截」计数里留痕。</p>
-            </div>
-            <div class="field-row cols-2">
-              <label class="stacked"><span>文件大小上限（MB）</span><input name="max_file_size_mb" type="number" min="1" max="4096" step="1"></label>
-              <label class="stacked"><span>下载重试次数</span><input name="download_retries" type="number" min="1" max="20" step="1"></label>
-            </div>
-            <div class="field-row cols-2">
-              <label class="stacked"><span>momo 地址</span><input name="api_base_url" type="text" placeholder="http://服务器IP:8066"></label>
-              <label class="stacked"><span>导入超时（秒）</span><input name="import_timeout_seconds" type="number" min="30" max="7200" step="30"></label>
-            </div>
-            <div class="field-row cols-2">
-              <label class="stacked"><span>momo 用户名</span><input name="api_username" type="text" autocomplete="off" placeholder="admin"></label>
-              <label class="stacked secret-field"><span>momo 密码</span><span class="secret-input"><input name="api_password" type="password" autocomplete="new-password" data-secret-input placeholder="留空则不修改"><button type="button" class="secret-toggle" data-secret-toggle aria-pressed="false">显示</button></span></label>
-            </div>
-            <p class="hint wide-field section-hint"><strong>重复记录</strong>：上传前会按磁链重算 <code>magnet_hash</code>（ed2k 的 32 位哈希、BT 的 btih），再用「番号 + 哈希」向 momo 预检，库里已有的行直接摘掉不算新增；剩下的一行行交给 momo 再按哈希跳过一次。momo 没有「按行更新」能力——以前那个「更新已存在的记录」勾上只会再新增一条重复，所以开关已移除。</p>
-
-            <p class="hint wide-field section-hint"><strong>手动触发指令</strong>：每行一个，精确匹配、大小写不敏感。除 <code>/导入</code>、<code>/import</code> 这样直接发送的指令外，也可在群里用 <code>/import@机器人</code> 形式；改完之后群里就按新指令触发。</p>
-            <div class="field-row cols-2">
-              <label class="stacked"><span>手动触发指令</span><textarea name="manual_commands" rows="3" placeholder="/import&#10;/导入"></textarea></label>
-              <label class="stacked"><span>@机器人触发词</span><textarea name="manual_mention_commands" rows="3" placeholder="导入&#10;/import"></textarea></label>
-            </div>
-
-            <p class="hint wide-field section-hint"><strong>回复文案</strong>：可用占位符 <code>{file}</code>、<code>{size}</code>、<code>{max_size}</code>、<code>{command}</code>、<code>{imported}</code>、<code>{updated}</code>、<code>{skipped}</code>、<code>{errors}</code>、<code>{total}</code>；写错的占位符会原样显示。留空则恢复默认文案。</p>
-            <label class="stacked">
-              <span>自动导入通知私聊 ID（可选）</span>
-              <input name="auto_reply_private_chat_id" type="text" inputmode="numeric" maxlength="16"
-                     aria-describedby="magnetImportPrivateReplyHint" placeholder="填写接收者的 Telegram 用户 ID">
-            </label>
-            <p id="magnetImportPrivateReplyHint" class="hint">接收者需先在 Bot 私聊中点击「开始」。填写后自动导入成功通知发到该私聊，留空时回复到来源群。</p>
-            <label class="stacked"><span>自动导入成功回复</span><textarea name="reply_text" rows="2" placeholder="已自动导入，谢谢老大"></textarea></label>
-            <label class="stacked"><span>手动导入成功回复</span><textarea name="manual_success_text" rows="2"></textarea></label>
-            <label class="stacked"><span>无权限提示</span><textarea name="reply_denied_text" rows="2"></textarea></label>
-            <label class="stacked"><span>未回复 CSV 提示</span><textarea name="reply_need_reply_text" rows="2"></textarea></label>
-            <label class="stacked"><span>回复的不是 CSV 提示</span><textarea name="reply_not_csv_text" rows="2"></textarea></label>
-            <label class="stacked"><span>重复或处理中提示</span><textarea name="reply_duplicate_text" rows="2"></textarea></label>
-            <label class="stacked"><span>文件超限提示</span><textarea name="reply_oversized_text" rows="2"></textarea></label>
-            <label class="stacked"><span>未配置 momo 账号提示</span><textarea name="reply_missing_credentials_text" rows="2"></textarea></label>
-            <label class="stacked"><span>导入失败提示</span><textarea name="reply_failed_text" rows="2"></textarea></label>
-          </form>
-          <div class="magnet-preview">
-            <div class="magnet-preview-head">
-              <strong>回复效果预览</strong>
-              <span class="hint">用示例数据实时渲染，改文案时下方立刻更新</span>
-            </div>
-            <div id="magnetImportPreview" class="magnet-preview-list"></div>
-          </div>
-          <div class="gif-help">
-            <span class="tag">断点续传下载</span>
-            <span class="tag">同一消息只导入一次</span>
-            <span class="tag">完成后自动删除文件</span>
-          </div>
-          <div class="ai-save-panel inline-save">
-            <button id="saveMagnetImportConfig" class="primary">保存手动导入配置</button>
-            <span id="magnetImportSaveState" class="hint">保存后新的导入请求会使用新配置。</span>
-          </div>
-        </section>
-      </section>
-
-      <section id="moduleMagnetExport" class="view">
-        <section class="panel magnet-export-panel">
-          <p class="hint magnet-export-intro">MOMO 地址和管理员账号沿用「磁力数据导入」的配置。有新增记录时发送 CSV 附件。</p>
-          <form id="magnetExportSettingsForm" class="setting-form">
-            <div class="magnet-export-fields">
-              <label><span>目标 Telegram 群</span><input type="text" name="target" placeholder="-1001234567890 或 @群用户名" spellcheck="false" autocapitalize="off"></label>
-              <label><span>发送时间（北京时间）</span><input type="time" name="daily_time" value="21:00" required></label>
-              <label>
-                <span>板块 ID（每行一个）</span>
-                <textarea name="forum_ids" rows="4" aria-describedby="magnetExportBoardsHint" spellcheck="false"></textarea>
-                <small id="magnetExportBoardsHint" class="hint">可从 MOMO 导出的 CSV 查看 <code>forum_id</code>。跨来源可填 <code>来源::板块ID</code>。</small>
-              </label>
-              <div class="magnet-export-options">
-                <label><span>来源（可选）</span><input type="text" name="source_site" placeholder="例 sehuatang" spellcheck="false" autocapitalize="off"></label>
-                <label>
-                  <span>文件名模板（可选）</span>
-                  <input type="text" name="filename_template" placeholder="momo_boards_{date}_{time}.csv" aria-describedby="magnetExportFilenameHint" spellcheck="false" autocapitalize="off">
-                  <small id="magnetExportFilenameHint" class="hint"><code>{date}</code> 为 YYYYMMDD，<code>{time}</code> 为 HHMM，均使用北京时间。留空用默认文件名。</small>
-                </label>
+          <div class="momo-tile" data-momo-tile="recent">
+            <button class="momo-order-handle" type="button" aria-label="调整最近导入活动的位置"
+                    aria-describedby="momoOrderHint" aria-pressed="false" title="拖拽或点击排序">
+              <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+                <circle cx="5.5" cy="4" r="1"/><circle cx="10.5" cy="4" r="1"/>
+                <circle cx="5.5" cy="8" r="1"/><circle cx="10.5" cy="8" r="1"/>
+                <circle cx="5.5" cy="12" r="1"/><circle cx="10.5" cy="12" r="1"/>
+              </svg>
+            </button>
+            <aside class="panel momo-recent" aria-labelledby="momoRecentTitle">
+              <div class="momo-recent-head">
+                <h2 id="momoRecentTitle">最近导入活动</h2>
+                <button id="openMagnetImportHistory" type="button" aria-haspopup="dialog">导入记录</button>
               </div>
+              <p id="magnetImportLastEmpty" class="hint">暂无导入记录</p>
+              <dl class="momo-recent-result" id="magnetImportLast" hidden>
+                <div><dt>时间</dt><dd id="magnetImportLastTime"></dd></div>
+                <div><dt>文件</dt><dd id="magnetImportLastFile"></dd></div>
+                <div><dt>结果</dt><dd id="magnetImportLastStatus" class="tag"></dd></div>
+              </dl>
+            </aside>
+          </div>
+        </div>
+
+        <dialog id="magnetImportDialog" class="momo-dialog" aria-labelledby="magnetImportDialogTitle">
+          <div class="momo-dialog-head">
+            <h2 id="magnetImportDialogTitle">群聊 CSV 导入</h2>
+            <button type="button" data-momo-dismiss autofocus>关闭</button>
+          </div>
+          <div class="momo-dialog-body">
+            <div class="gif-help">
+              <span id="magnetImportMode" class="tag">导入模式</span>
+              <span id="magnetImportAuthorization" class="tag">触发权限</span>
             </div>
-            <div class="magnet-export-actions">
-              <label class="inline-setting check-row"><span>启用定时群发</span><input type="checkbox" name="enabled"></label>
-              <span id="magnetExportStatus" class="hint" role="status">未启用</span>
-              <button id="saveMagnetExportConfig" type="submit" class="primary">保存配置</button>
+            <p id="magnetImportModeHelp" class="hint"></p>
+            <div class="magnet-form-lead">
+              <p class="hint">用法：右键 CSV 文件消息 → 回复 → 发送手动指令（默认 <code>/导入</code>、<code>/import</code>，也支持 <code>@机器人用户名 导入</code>）。</p>
             </div>
-          </form>
-        </section>
+            <form id="magnetImportSettingsForm" class="setting-form ai-setting-form magnet-form">
+              <label class="inline-setting check-row"><span>启用群聊 CSV 导入</span><input name="enabled" type="checkbox"></label>
+              <div class="field-row cols-2 magnet-monitor-settings">
+                <label class="stacked"><span>监控账号</span>
+                  <select name="monitor_account">
+                    <option value="bot">Bot</option>
+                    <option value="personal">个人 Telegram 账号</option>
+                  </select>
+                </label>
+                <div id="magnetPersonalSessionField" hidden>
+                  <label class="stacked">
+                    <span>个人会话名</span>
+                    <select name="monitor_session_name" aria-describedby="magnetPersonalSessionNotice" disabled>
+                      <option value="">请选择个人会话</option>
+                    </select>
+                  </label>
+                  <small id="magnetPersonalSessionNotice" class="hint" role="status" hidden></small>
+                </div>
+                <p id="magnetBotMonitorHint" class="hint wide-field">使用主 Telegram Bot。若 CSV 由另一台 Bot 发送，接收 Bot 需开启 Bot-to-Bot，并关闭群隐私模式或拥有管理员权限。刚关闭群隐私模式时需重新加入群。</p>
+                <p id="magnetPersonalMonitorHint" class="hint wide-field" hidden>用已加入目标群的个人账号接收和下载。可在「系统设置 → 用户会话」登录，导入通知仍由主 Bot 发送。<span id="magnetPersonalMonitorStatus"></span></p>
+              </div>
+              <div class="field-row cols-2">
+                <label class="inline-setting check-row"><span>仅手动导入（上传 CSV 不自动处理）</span><input name="manual_only" type="checkbox"></label>
+                <label class="inline-setting check-row"><span>非授权用户静默忽略（别人发指令、@机器人 都不回复）</span><input name="silent_denied" type="checkbox"></label>
+              </div>
+              <div class="field-row cols-2">
+                <div class="list-tag-field">
+                  <label for="magnetImportWatchChats">监听群 ID</label>
+                  <textarea id="magnetImportWatchChats" name="watch_chats" data-list-tags rows="2" placeholder="-1000000000002"></textarea>
+                </div>
+                <div class="list-tag-field">
+                  <label for="magnetImportSenderUsernames">授权用户名</label>
+                  <textarea id="magnetImportSenderUsernames" name="sender_usernames" data-list-tags data-strip-leading-at rows="2" placeholder="example_sender"></textarea>
+                </div>
+              </div>
+              <div class="field-row cols-2">
+                <div class="list-tag-field">
+                  <label for="magnetImportSenderIds">授权用户 ID</label>
+                  <textarea id="magnetImportSenderIds" name="sender_ids" data-list-tags rows="2" placeholder="123456789"></textarea>
+                </div>
+                <label class="stacked"><span>文件名正则</span><input name="file_name_pattern" type="text" placeholder="^x1080x.*\.csv$"></label>
+              </div>
+              <div class="field-row cols-2">
+                <div class="list-tag-field wide-field">
+                  <label for="magnetImportManualOwnerIds">手动指令用户 ID</label>
+                  <textarea id="magnetImportManualOwnerIds" name="manual_owner_ids" data-list-tags rows="2" placeholder="123456789"></textarea>
+                </div>
+              </div>
+              <div class="magnet-form-lead">
+                <p class="hint">「授权用户名 / 授权用户 ID」只决定<strong>自动导入</strong>收谁的文件，不能手动触发。手动指令（回复 CSV 发 <code>/导入</code>）只认上面的「手动指令只允许」；那里留空时只认群主，管理员和授权用户都不行。</p>
+                <p class="hint">勾选「非授权用户静默忽略」后，其他人发指令、<code>@机器人 导入</code> 都不会有任何回复，只在「拦截」计数里留痕。</p>
+              </div>
+              <div class="field-row cols-2">
+                <label class="stacked"><span>文件大小上限（MB）</span><input name="max_file_size_mb" type="number" min="1" max="4096" step="1"></label>
+                <label class="stacked"><span>下载重试次数</span><input name="download_retries" type="number" min="1" max="20" step="1"></label>
+              </div>
+              <div class="field-row cols-2">
+                <label class="stacked"><span>momo 地址</span><input name="api_base_url" type="text" placeholder="http://服务器IP:8066"></label>
+                <label class="stacked"><span>导入超时（秒）</span><input name="import_timeout_seconds" type="number" min="30" max="7200" step="30"></label>
+              </div>
+              <div class="field-row cols-2">
+                <label class="stacked"><span>momo 用户名</span><input name="api_username" type="text" autocomplete="off" placeholder="admin"></label>
+                <label class="stacked secret-field"><span>momo 密码</span><span class="secret-input"><input name="api_password" type="password" autocomplete="new-password" data-secret-input placeholder="留空则不修改"><button type="button" class="secret-toggle" data-secret-toggle aria-pressed="false">显示</button></span></label>
+              </div>
+              <p class="hint wide-field section-hint"><strong>重复记录</strong>：按来源预检已有磁链，只给空的 <code>magnet_hash</code> 补指纹。预检跳过的来源由 MOMO 导入任务排重。</p>
+
+              <p class="hint wide-field section-hint"><strong>手动触发指令</strong>：精确匹配，大小写不敏感。群里也可使用 <code>/import@机器人</code> 形式。</p>
+              <div class="field-row cols-2">
+                <div class="list-tag-field">
+                  <label for="magnetImportManualCommands">手动触发指令</label>
+                  <textarea id="magnetImportManualCommands" name="manual_commands" data-list-tags rows="2" placeholder="/导入"></textarea>
+                </div>
+                <div class="list-tag-field">
+                  <label for="magnetImportMentionCommands">@机器人触发词</label>
+                  <textarea id="magnetImportMentionCommands" name="manual_mention_commands" data-list-tags rows="2" placeholder="导入"></textarea>
+                </div>
+              </div>
+
+              <p class="hint wide-field section-hint"><strong>回复文案</strong>：可用占位符 <code>{file}</code>、<code>{imported}</code>、<code>{updated}</code>、<code>{skipped}</code>、<code>{errors}</code>、<code>{total}</code>；写错的占位符会原样显示。留空则恢复默认文案。</p>
+              <label class="magnet-private-replies wide-field">
+                <span id="magnetImportPrivateReplyLabel">导入通知仅发私聊</span>
+                <span class="switch">
+                  <input name="private_replies" type="checkbox" role="switch"
+                         aria-labelledby="magnetImportPrivateReplyLabel" aria-describedby="magnetImportPrivateReplyHint">
+                  <span aria-hidden="true"></span>
+                </span>
+              </label>
+              <p id="magnetImportPrivateReplyHint" class="hint wide-field">开启后，自动和手动导入的通知都发到 Bot 私聊。接收人需先在 Bot 私聊中点击「开始」。</p>
+              <div id="magnetImportPrivateRecipientFields" class="field-row cols-2" hidden>
+                <label class="stacked"><span>私聊通知接收人</span>
+                  <select name="private_reply_recipient" aria-describedby="magnetImportManualRecipientHint">
+                    <option value="manual_owner">使用手动指令用户 ID（默认）</option>
+                    <option value="custom">使用自定义 ID</option>
+                  </select>
+                </label>
+                <label id="magnetImportCustomRecipientField" class="stacked" hidden>
+                  <span>接收人的 Telegram 用户 ID</span>
+                  <input name="private_reply_chat_id" type="text" inputmode="numeric" pattern="[1-9][0-9]{0,15}"
+                         maxlength="16" placeholder="例如 123456789" disabled>
+                </label>
+                <p id="magnetImportManualRecipientHint" class="hint wide-field">使用默认选项时，手动指令用户名单需恰好填写一个 ID。</p>
+              </div>
+              <label class="stacked"><span>自动导入成功回复</span><textarea name="reply_text" rows="2" placeholder="已自动导入，谢谢老大"></textarea></label>
+              <label class="stacked"><span>手动导入成功回复</span><textarea name="manual_success_text" rows="2"></textarea></label>
+            </form>
+            <div class="gif-help">
+              <span class="tag">断点续传下载</span>
+              <span class="tag">同一消息只导入一次</span>
+              <span class="tag">完成后自动删除文件</span>
+            </div>
+            <div class="ai-save-panel inline-save">
+              <button id="saveMagnetImportConfig" class="primary">保存导入配置</button>
+              <span id="magnetImportSaveState" class="hint" data-momo-save-feedback role="status">保存后新的导入请求会使用新配置。</span>
+            </div>
+          </div>
+        </dialog>
+
+        <dialog id="magnetImportHistoryDialog" class="momo-dialog momo-history-dialog" aria-labelledby="magnetImportHistoryTitle">
+          <div class="momo-dialog-head">
+            <h2 id="magnetImportHistoryTitle">CSV 导入历史记录</h2>
+            <div class="momo-history-actions">
+              <button id="resetMagnetImportDedup" type="button">重置去重缓存</button>
+              <button id="refreshMagnetImportHistory" type="button">刷新</button>
+              <button id="clearMagnetImportHistory" type="button" class="danger">清空记录</button>
+              <button type="button" data-momo-dismiss autofocus>关闭</button>
+            </div>
+          </div>
+          <div class="momo-dialog-body">
+            <p id="magnetImportHistoryNotice" class="hint" role="status" hidden></p>
+            <p id="magnetImportHistoryEmpty" class="hint">暂无导入记录</p>
+            <p id="magnetImportLegacyHistoryHint" class="hint" hidden>早期记录没有保存发送人或来源，缺失的栏位显示为「—」。</p>
+            <div id="magnetImportHistoryTable" class="momo-history-scroll" tabindex="0" aria-label="CSV 导入历史记录表" hidden>
+              <table class="momo-history-table">
+                <thead><tr>
+                  <th scope="col">时间（北京时间）</th><th scope="col">文件名</th><th scope="col">发送人</th>
+                  <th scope="col">来源</th><th scope="col">结果</th>
+                </tr></thead>
+                <tbody id="magnetImportHistoryRows"></tbody>
+              </table>
+            </div>
+          </div>
+        </dialog>
+
+        <dialog id="ltxWatchDialog" class="momo-dialog" aria-labelledby="ltxWatchDialogTitle">
+          <div class="momo-dialog-head">
+            <h2 id="ltxWatchDialogTitle">LTX 频道自动采集</h2>
+            <button type="button" data-momo-dismiss autofocus>关闭</button>
+          </div>
+          <div class="momo-dialog-body">
+            <div class="red-packet-summary">
+              <span id="ltxWatchDryRun" class="tag">试运行</span>
+              <span id="ltxWatchNotify" class="tag">通知未启用</span>
+              <span id="ltxWatchSession" class="tag">会话检查中</span>
+            </div>
+            <p class="hint hint-strong"><strong>第一次用要先登录采集会话：</strong>去「系统设置 → 用户会话」，手机号填自己的、会话名填 <code>ltx_user</code>。登录前请在这里关闭频道采集并保存，登录成功后再开启——会话文件被两个程序同时打开会报 <code>database is locked</code>。</p>
+            <form id="ltxWatchSettingsForm" class="setting-form ai-setting-form magnet-form">
+              <label class="inline-setting check-row"><span>启用 LTX 频道自动采集</span><input name="enabled" type="checkbox"></label>
+              <div class="field-row cols-2">
+                <label class="inline-setting check-row"><span>试运行</span><input name="dry_run" type="checkbox"></label>
+                <label class="inline-setting check-row"><span>抓取封面与演员</span><input name="fetch_metadata" type="checkbox"></label>
+                <p class="hint wide-field">试运行只解析不写 momo；元数据开关控制是否抓封面与演员。</p>
+              </div>
+              <div class="field-row cols-2">
+                <label class="stacked"><span>监控频道</span><input name="channel" type="text" placeholder="用户名或数字 ID（-100…），不带 @"></label>
+                <label class="stacked"><span>轮询间隔（秒）</span><input name="poll_interval_seconds" type="number" min="60" max="3600" step="60"></label>
+              </div>
+              <div class="field-row cols-2">
+                <label class="stacked"><span>首次最多回溯条数</span><input name="max_initial_messages" type="number" min="20" max="50000" step="100"></label>
+                <label class="stacked"><span>待补记录保留天数</span><input name="max_pending_days" type="number" min="1" max="90" step="1"></label>
+              </div>
+              <div class="field-row cols-2">
+                <label class="stacked"><span>JavDB 重试次数</span><input name="metadata_retries" type="number" min="0" max="5" step="1"></label>
+                <label class="stacked"><span>JavDB 请求间隔（秒）</span><input name="metadata_delay_seconds" type="number" min="0" max="120" step="1"></label>
+              </div>
+              <label class="stacked"><span>FlareSolverr 地址（可选，用于过 Cloudflare）</span><input name="metadata_flaresolverr" type="text" placeholder="http://192.0.2.10:8191"></label>
+              <div class="field-row cols-2">
+                <label class="inline-setting check-row"><span>首次运行回扫全部历史</span><input name="initial_full_scan" type="checkbox"></label>
+                <label class="inline-setting check-row"><span>允许 FC2 写入 LTX破解（不补封面/演员）</span><input name="fc2_import" type="checkbox"></label>
+              </div>
+
+              <p class="hint wide-field section-hint"><strong>汇总通知</strong>：按 cron 定时发一条统计，默认每天 21:00。填了「接收 bot 的 Token」就由那个 bot 直接推送（和他平时的通知一致，不会被当命令回复）；不填则用采集账号发到「通知目标」（填 <code>me</code> 进收藏夹）。文案可用 <code>{imported}</code>、<code>{skipped}</code>、<code>{failed}</code>、<code>{pending}</code>、<code>{total}</code>、<code>{since}</code>、<code>{now}</code>。</p>
+              <div class="field-row cols-2">
+                <label class="inline-setting check-row wide-field"><span>启用汇总通知</span><input name="notify_enabled" type="checkbox"></label>
+              </div>
+              <div class="field-row cols-2">
+                <label class="stacked"><span>通知 cron（分 时 日 月 周）</span><input name="notify_cron" type="text" placeholder="0 21 * * *"></label>
+                <label class="stacked"><span>通知目标（未填 Token 时生效）</span><input name="notify_target" type="text" placeholder="me"></label>
+              </div>
+              <div class="field-row cols-2">
+                <label class="stacked"><span>接收用的 chat id</span><input name="notify_chat_id" type="text" placeholder="123456789"></label>
+                <label class="stacked secret-field"><span>接收 bot 的 Token（可选）</span><span class="secret-input"><input name="notify_bot_token" type="password" autocomplete="new-password" data-secret-input placeholder="留空则用你的账号发"><button type="button" class="secret-toggle" data-secret-toggle aria-pressed="false">显示</button></span></label>
+              </div>
+              <label class="stacked"><span>通知文案</span><textarea name="notify_text" rows="2" placeholder="📥 LTX 采集汇总（{since} ~ {now}）&#10;新增磁链 {imported} 条 · 跳过重复 {skipped} 条 · 失败 {failed} 条 · 待补封面 {pending} 条"></textarea></label>
+            </form>
+            <div class="ai-save-panel inline-save">
+              <button id="saveLtxWatchConfig" class="primary">保存采集配置</button>
+              <button id="testLtxNotify" type="button">发送测试通知</button>
+              <span id="ltxWatchSaveState" class="hint" data-momo-save-feedback role="status">保存后下一轮轮询生效。</span>
+            </div>
+            <div id="ltxWatchSamples" class="magnet-preview"></div>
+          </div>
+        </dialog>
+
+        <dialog id="magnetExportDialog" class="momo-dialog" aria-labelledby="magnetExportDialogTitle">
+          <div class="momo-dialog-head">
+            <h2 id="magnetExportDialogTitle">MOMO CSV 定时群发</h2>
+            <button type="button" data-momo-dismiss autofocus>关闭</button>
+          </div>
+          <div class="momo-dialog-body">
+            <p class="hint magnet-export-intro">MOMO 地址和管理员账号沿用「群聊 CSV 导入」的配置。有新增记录时发送 CSV 附件。</p>
+            <form id="magnetExportSettingsForm" class="setting-form">
+              <div class="magnet-export-fields">
+                <label><span>目标 Telegram 群</span><input type="text" name="target" placeholder="-1001234567890 或 @群用户名" spellcheck="false" autocapitalize="off"></label>
+                <label><span>发送时间（北京时间）</span><input type="time" name="daily_time" value="21:00" required></label>
+                <div class="list-tag-field">
+                  <label for="magnetExportForumIds">板块 ID</label>
+                  <textarea id="magnetExportForumIds" name="forum_ids" data-list-tags rows="2" aria-describedby="magnetExportBoardsHint" placeholder="来源::板块ID"></textarea>
+                  <small id="magnetExportBoardsHint" class="hint">可从 MOMO 导出的 CSV 查看 <code>forum_id</code>。跨来源可填 <code>来源::板块ID</code>。</small>
+                </div>
+                <div class="magnet-export-options">
+                  <label><span>来源（可选）</span><input type="text" name="source_site" placeholder="例 sehuatang" spellcheck="false" autocapitalize="off"></label>
+                  <label>
+                    <span>文件名模板（可选）</span>
+                    <input type="text" name="filename_template" placeholder="momo_boards_{date}_{time}.csv" aria-describedby="magnetExportFilenameHint" spellcheck="false" autocapitalize="off">
+                    <small id="magnetExportFilenameHint" class="hint"><code>{date}</code> 为 YYYYMMDD，<code>{time}</code> 为 HHMM，均使用北京时间。留空用默认文件名。</small>
+                  </label>
+                </div>
+              </div>
+              <div class="magnet-export-actions">
+                <label class="inline-setting check-row"><span>启用定时群发</span><input type="checkbox" name="enabled"></label>
+                <span class="hint" data-momo-save-feedback role="status"></span>
+                <button id="saveMagnetExportConfig" type="submit" class="primary">保存配置</button>
+              </div>
+            </form>
+          </div>
+        </dialog>
+
       </section>
 
       <section id="moduleQuote" class="view">
@@ -1027,6 +1185,23 @@
     </div>
 
     <div id="toastHost" class="toast-host" aria-live="polite" aria-atomic="true"></div>
-    <script src="/app.js?v=20261202c"></script>
+    <template id="listTagEditorTemplate">
+      <div class="list-tag-editor">
+        <ul class="list-tag-items">
+          <li class="list-tag-actions">
+            <button type="button" data-tag-add title="添加一项">+</button>
+            <button type="button" data-tag-batch>批量添加</button>
+          </li>
+        </ul>
+        <div class="list-tag-draft" hidden>
+          <textarea rows="1" spellcheck="false" autocapitalize="off" data-tag-draft></textarea>
+          <div class="list-tag-draft-actions">
+            <button type="button" class="primary" data-tag-commit>添加</button>
+            <button type="button" data-tag-cancel>取消</button>
+          </div>
+        </div>
+      </div>
+    </template>
+    <script src="/app.js?v=20261203h"></script>
   </body>
 </html>

@@ -593,8 +593,7 @@ input[type="number"] {
 .log-box,
 .file-row,
 .site-log,
-.ltx-sample-row,
-.magnet-preview-row {
+.ltx-sample-row {
   border: 1px solid var(--hair);
   border-radius: var(--r-ctl);
   background: var(--surface-2);
@@ -1525,10 +1524,6 @@ textarea {
 }
 
 /* MOMO CSV 定时群发 */
-.magnet-export-panel {
-  max-width: 960px;
-}
-
 .magnet-export-intro {
   margin: 0 0 20px;
 }
@@ -1549,7 +1544,7 @@ textarea {
   font-weight: 400;
 }
 
-#magnetExportSettingsForm textarea {
+#magnetExportSettingsForm textarea[name="forum_ids"] {
   width: 100%;
   min-height: 104px !important;
 }
@@ -1564,7 +1559,7 @@ textarea {
   padding-top: 14px;
 }
 
-#magnetExportStatus {
+.magnet-export-actions [data-momo-save-feedback] {
   flex: 1 1 120px;
   overflow-wrap: anywhere;
 }

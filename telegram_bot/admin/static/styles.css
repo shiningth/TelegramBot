@@ -849,38 +849,6 @@ canvas {
   gap: 8px;
 }
 
-.magnet-preview-row {
-  display: grid;
-  grid-template-columns: 140px minmax(0, 1fr);
-  gap: 10px;
-  align-items: baseline;
-  padding-bottom: 8px;
-  border-bottom: 1px solid rgba(36, 48, 54, 0.08);
-}
-
-.magnet-preview-row:last-child {
-  padding-bottom: 0;
-  border-bottom: 0;
-}
-
-.magnet-preview-row.empty p {
-  color: var(--muted);
-}
-
-.magnet-preview-label {
-  color: var(--muted);
-  font-size: 12px;
-  font-weight: 900;
-}
-
-.magnet-preview-row p {
-  margin: 0;
-  color: var(--ink);
-  line-height: 1.5;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
 /* LTX 采集样本：番号 / 时间 / 内容 三列对齐 */
 .ltx-sample-row {
   display: grid;
@@ -923,12 +891,6 @@ canvas {
 @media (max-width: 720px) {
   .ltx-sample-row {
     grid-template-columns: 80px 100px minmax(0, 1fr);
-  }
-}
-
-@media (max-width: 640px) {
-  .magnet-preview-row {
-    grid-template-columns: 1fr;
   }
 }
 
@@ -1524,7 +1486,7 @@ button.danger {
   min-height: 38px;
 }
 
-/* 磁力数据导入表单：短字段多列并排（2/3/4 列），长文案整行「标签在上」，
+/* 磁力数据导入表单：短字段多列并排（2/3/4 列），长文案整行「标签在上」 */
 .magnet-form {
   align-items: start;
 }
@@ -1548,6 +1510,446 @@ button.danger {
   min-height: 56px;
   line-height: 1.5;
   resize: vertical;
+}
+
+.momo-order-hint {
+  margin: 0 0 10px;
+}
+
+.momo-order-status {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.momo-workspace {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.momo-tile {
+  position: relative;
+  display: grid;
+  min-width: 0;
+}
+
+.momo-tile > .momo-order-handle {
+  position: absolute;
+  z-index: 1;
+  top: 10px;
+  right: 10px;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  color: var(--muted);
+  background: var(--panel);
+  cursor: grab;
+  touch-action: none;
+}
+
+.momo-order-handle svg {
+  width: 17px;
+  height: 17px;
+  fill: currentColor;
+}
+
+.momo-order-handle[aria-pressed="true"] {
+  color: var(--amber-ink);
+  border-color: var(--amber-line);
+  background: var(--amber-soft);
+}
+
+.momo-tile.momo-dragging {
+  opacity: 0.62;
+}
+
+.momo-tile.momo-drop-target {
+  outline: 2px dashed var(--amber);
+  outline-offset: 3px;
+  border-radius: var(--r-panel, 14px);
+}
+
+.momo-task-head,
+.momo-recent-head {
+  padding-right: 40px;
+}
+
+.momo-task-card {
+  display: grid;
+  grid-template-rows: auto auto 1fr auto;
+  gap: 12px;
+  min-width: 0;
+  height: auto;
+  min-height: 148px;
+  padding: 16px;
+  text-align: left;
+  color: var(--ink);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--r-panel, 14px);
+  box-shadow: var(--shadow-1);
+  transition: border-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.momo-task-card:hover,
+.momo-task-card:focus-visible {
+  border-color: var(--amber);
+  box-shadow: var(--shadow-2);
+}
+
+.momo-task-card:focus-visible {
+  outline: 2px solid var(--amber);
+  outline-offset: 2px;
+}
+
+.momo-task-head,
+.momo-task-meta,
+.momo-task-action {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.momo-task-head strong {
+  flex: 1 0 132px;
+  min-width: 0;
+  font-size: 15px;
+}
+
+.momo-task-icon {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  color: var(--amber-ink);
+  background: var(--amber-soft);
+  border-radius: var(--r-ctl, 8px);
+}
+
+.momo-task-icon svg {
+  width: 21px;
+  height: 21px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.momo-task-description {
+  color: var(--muted);
+  font-weight: 400;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.momo-task-action {
+  min-height: 28px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+  color: var(--amber-ink);
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.momo-task-action > span {
+  font-size: 17px;
+  line-height: 1;
+}
+
+.momo-recent h2,
+.momo-dialog-head h2 {
+  margin: 0;
+  color: var(--ink);
+  font-size: 15px;
+}
+
+.momo-recent-result {
+  display: grid;
+  gap: 8px;
+  margin: 12px 0 0;
+  padding: 11px;
+  border-radius: var(--r-ctl, 8px);
+  background: var(--surface-2);
+  line-height: 1.5;
+}
+
+.momo-recent-result > div {
+  display: grid;
+  grid-template-columns: 2.5em minmax(0, 1fr);
+  align-items: baseline;
+  gap: 8px;
+}
+
+.momo-recent-result dt {
+  color: var(--muted);
+}
+
+.momo-recent-result dd {
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.momo-recent-result dd.tag {
+  justify-self: start;
+}
+
+.momo-dialog {
+  width: min(820px, calc(100% - 24px));
+  max-width: none;
+  max-height: calc(100dvh - 24px);
+  padding: 0;
+  color: var(--ink);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--r-panel, 14px);
+  box-shadow: var(--shadow-2);
+}
+
+.momo-recent-head,
+.momo-history-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.momo-recent-head {
+  justify-content: space-between;
+}
+
+.momo-history-dialog {
+  width: min(1120px, calc(100% - 24px));
+}
+
+.momo-history-dialog .momo-dialog-head {
+  flex-wrap: wrap;
+}
+
+.momo-history-scroll {
+  overflow-x: auto;
+}
+
+.momo-history-table {
+  width: 100%;
+  min-width: 740px;
+  border-collapse: collapse;
+  line-height: 1.5;
+}
+
+.momo-history-table th,
+.momo-history-table td {
+  border-bottom: 1px solid var(--line);
+  padding: 12px 10px;
+  text-align: left;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+
+.momo-history-table th {
+  color: var(--muted);
+  background: var(--surface-2);
+}
+
+.momo-history-table td:first-child {
+  white-space: nowrap;
+}
+
+.momo-history-table td:nth-child(2) {
+  width: 28%;
+  font-weight: 650;
+}
+
+.momo-history-success {
+  color: var(--green);
+}
+
+.momo-dialog::backdrop {
+  background: rgb(20 24 28 / 48%);
+}
+
+.momo-dialog-head,
+.momo-dialog-body {
+  padding: 16px clamp(12px, 3vw, 24px);
+}
+
+.momo-dialog-head {
+  position: sticky;
+  z-index: 1;
+  top: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
+}
+
+.momo-dialog-head button {
+  min-width: 56px;
+  min-height: 44px;
+}
+
+.momo-dialog .momo-save-error {
+  color: var(--red);
+}
+
+body:has(.momo-dialog[open]) {
+  overflow: hidden;
+}
+
+@media (max-width: 640px) {
+  .momo-workspace {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (pointer: coarse) {
+  .momo-tile > .momo-order-handle {
+    width: 44px;
+    height: 44px;
+  }
+
+  .momo-task-head,
+  .momo-recent-head {
+    padding-right: 48px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .momo-task-card {
+    transition: none;
+  }
+}
+
+.magnet-form .field-row:has(.list-tag-field) {
+  align-items: start;
+}
+
+@media (max-width: 640px) {
+  .magnet-form .field-row:has(.list-tag-field),
+  .magnet-form .magnet-monitor-settings {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
+}
+
+.list-tag-field {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  align-content: start;
+}
+
+.setting-form .list-tag-field > label {
+  display: block;
+  font-weight: 600;
+}
+
+.list-tag-items,
+.list-tag-actions,
+.list-tag-draft-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.list-tag-items {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.list-tag-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  padding: 3px 4px 3px 9px;
+  border: 1px solid var(--amber-line);
+  border-radius: 10px;
+  background: var(--amber-soft);
+  color: var(--amber-ink);
+}
+
+.list-tag-item > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  unicode-bidi: plaintext;
+}
+
+.list-tag-editor .list-tag-item > button,
+.list-tag-editor [data-tag-add] {
+  display: inline-grid;
+  place-items: center;
+  flex: 0 0 auto;
+  min-width: 32px;
+  height: 32px;
+  min-height: 32px;
+  padding: 0;
+  font-size: 17px;
+  line-height: 1;
+}
+
+.list-tag-editor [data-tag-add] {
+  border-style: dashed;
+}
+
+.list-tag-draft {
+  display: grid;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.list-tag-editor .list-tag-draft textarea {
+  width: 100%;
+  min-height: 36px;
+  resize: vertical;
+}
+
+@media (pointer: coarse) {
+  .list-tag-editor .list-tag-item > button,
+  .list-tag-editor [data-tag-add],
+  .list-tag-editor [data-tag-batch],
+  .list-tag-draft-actions > button {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
+
+.magnet-form label.magnet-private-replies {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.magnet-private-replies .switch input[type="checkbox"] {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+}
+
+.magnet-private-replies .switch input:focus-visible + span {
+  outline: 2px solid var(--green);
+  outline-offset: 3px;
+}
+
+.magnet-private-replies .switch input:disabled + span {
+  opacity: 0.5;
 }
 
 .magnet-form label.check-row {

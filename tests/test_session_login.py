@@ -154,6 +154,37 @@ def test_state_ignores_in_progress_temp_sessions(tmp_path: Path) -> None:
     assert names == ["ltx_user"]
 
 
+@pytest.mark.asyncio
+async def test_session_types_follow_identity_and_are_rechecked_after_replacement(tmp_path, monkeypatch):
+    from telegram_bot.shared import session_login
+
+    (tmp_path / "telegram_bot.session").write_text("personal", encoding="utf-8")
+    bot_file = tmp_path / "user_session.session"
+    bot_file.write_text("bot", encoding="utf-8")
+    calls = []
+
+    async def probe(path, api_id, api_hash):
+        calls.append(path.name)
+        return path.read_text(encoding="utf-8")
+
+    monkeypatch.setattr(session_login, "probe_session_account_type", probe)
+    manager = SessionLoginManager(tmp_path)
+    await manager.identify_sessions(1, "test")
+    await manager.identify_sessions(1, "test")
+    assert len(calls) == 2
+    assert {row["name"]: row["account_type"] for row in manager.sessions()} == {
+        "telegram_bot": "personal", "user_session": "bot",
+    }
+
+    replacement = tmp_path / "replacement.tmp"
+    replacement.write_text("personal", encoding="utf-8")
+    replacement.replace(bot_file)
+    await manager.identify_sessions(1, "test")
+    assert calls[-1] == "user_session.session"
+    assert len(calls) == 3
+    assert manager.sessions()[-1]["account_type"] == "personal"
+
+
 # ---------------------------------------------------------------- app 接线
 def _make_app(tmp_path: Path) -> TelegramBotApplication:
     app = object.__new__(TelegramBotApplication)

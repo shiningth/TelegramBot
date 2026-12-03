@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import sqlite3
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -12,6 +13,45 @@ if str(ROOT) not in sys.path:
 
 from telegram_bot.config import TelegramConfig
 from telegram_bot.telegram.client import ProgrammaticMessageTracker, TelegramAdapter
+
+
+def test_personal_telegram_monitor_uses_existing_session_without_login(tmp_path: Path, monkeypatch) -> None:
+    import telethon
+
+    session_path = tmp_path / "csv_user.session"
+    with sqlite3.connect(session_path) as db:
+        db.execute("CREATE TABLE sessions (dc_id INT, server_address TEXT, port INT, auth_key BLOB)")
+        db.execute("INSERT INTO sessions VALUES (2, 'example.test', 443, ?)", (b"x" * 256,))
+
+    clients = []
+
+    class FakeTelegramClient:
+        def __init__(self, session, *args, **kwargs):
+            assert session.dc_id == 2 and session.auth_key.key == b"x" * 256
+            self.connect = AsyncMock()
+            self.get_me = AsyncMock(return_value=SimpleNamespace(bot=False, username="csv_listener"))
+            self.disconnect = AsyncMock()
+            self.events = []
+            clients.append(self)
+
+        def on(self, event):
+            self.events.append(event)
+            return lambda handler: handler
+
+    monkeypatch.setattr(telethon, "TelegramClient", FakeTelegramClient)
+    config = TelegramConfig(enabled=True, api_id=1, api_hash="test", session_dir=str(tmp_path), session_name="csv_user")
+    callback = AsyncMock()
+    adapter = TelegramAdapter(config, tmp_path, callback, existing_user_session=True)
+
+    async def run():
+        await adapter.start()
+        assert adapter.connected and adapter.username == "csv_listener"
+        assert clients[0].events == [telethon.events.NewMessage]
+        clients[0].connect.assert_awaited_once()
+        await adapter.stop()
+        clients[0].disconnect.assert_awaited_once()
+
+    asyncio.run(run())
 
 
 def test_programmatic_tracker_covers_event_before_send_returns() -> None:
